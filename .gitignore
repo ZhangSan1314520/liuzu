@@ -1,0 +1,13 @@
+# Build output
+build/
+
+# Compiler files
+*.o
+*.d
+*.lst
+*.map
+*.elf
+*.bin
+
+# IDE files
+.vscode/
