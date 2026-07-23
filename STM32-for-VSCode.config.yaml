@@ -80,8 +80,8 @@ includeDirectories:
   - Src/**
   - Core/Src/**
   - Core/Lib/**
-
-
+  - Lib/**
+  - My_Top/**
 # Files that should be included in the compilation.
 # If a CubeMX makefile is present it will automatically include the  c and cpp/cxx files from that makefile.
 # Glob patterns (https://www.wikiwand.com/en/Glob_(programming)) can be used.
@@ -91,7 +91,8 @@ sourceFiles:
   - Src/**
   - Core/Src/**
   - Core/Lib/**
-
+  - Lib/**
+  - My_Top/**
 
 # When no makefile is present it will show a warning pop-up.
 # However when compilation without the CubeMX Makefile is desired, this can be turned of.

@@ -72,7 +72,8 @@ void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
   */
 void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN Init */
-
+  extern void MC_ScheduleStart(void);
+  MC_ScheduleStart();
   /* USER CODE END Init */
 
   /* USER CODE BEGIN RTOS_MUTEX */

@@ -75,14 +75,18 @@ endif
 ######################################
 # C sources
 C_SOURCES =  \
+Core/Src/dma.c \
 Core/Src/freertos.c \
 Core/Src/gpio.c \
+Core/Src/i2c.c \
 Core/Src/stm32h7xx_hal_msp.c \
 Core/Src/stm32h7xx_hal_timebase_tim.c \
 Core/Src/stm32h7xx_it.c \
 Core/Src/syscalls.c \
 Core/Src/sysmem.c \
 Core/Src/system_stm32h7xx.c \
+Core/Src/tim.c \
+Core/Src/usart.c \
 Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal.c \
 Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_cortex.c \
 Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_dma.c \
@@ -101,6 +105,11 @@ Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_rcc.c \
 Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_rcc_ex.c \
 Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_tim.c \
 Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_tim_ex.c \
+Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_uart.c \
+Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_uart_ex.c \
+Lib/embedded-cli/embedded_cli.c \
+Lib/protocol/xlink/xlink_common.c \
+Lib/serial/printf.c \
 Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.c \
 Middlewares/Third_Party/FreeRTOS/Source/croutine.c \
 Middlewares/Third_Party/FreeRTOS/Source/event_groups.c \
@@ -115,6 +124,28 @@ Middlewares/Third_Party/FreeRTOS/Source/timers.c
 
 
 CXX_SOURCES = \
+Lib/compute/ex_math.cpp \
+Lib/compute/filter/avg_filter.cpp \
+Lib/compute/filter/lowpass_filter.cpp \
+Lib/compute/filter/win_filter.cpp \
+Lib/compute/pid/LQR.cpp \
+Lib/compute/pid/dynamic_pid.cpp \
+Lib/compute/pid/pid.cpp \
+Lib/compute/pid/pid_Increment.cpp \
+Lib/compute/pid/pll.cpp \
+Lib/compute/wave/wave_generator.cpp \
+Lib/parameter/parameter.cpp \
+Lib/serial/serial.cpp \
+Lib/uorb/uorb.cpp \
+My_Top/MC/MC_Serial.cpp \
+My_Top/Modules/CLI_Module.cpp \
+My_Top/Motor_Control/FocMotor_ClosedLoop.cpp \
+My_Top/Motor_Control/my_tim.cpp \
+My_Top/System/HAL_System.cpp \
+My_Top/System/bsp.cpp \
+My_Top/Task/Task_Launch.cpp \
+My_Top/Task/Task_SystemInit.cpp \
+My_Top/Task/Task_Test.cpp \
 build/main.cpp
 
 
@@ -213,9 +244,22 @@ C_INCLUDES =  \
 -IDrivers/CMSIS/RTOS2/Include \
 -IDrivers/STM32H7xx_HAL_Driver/Inc \
 -IDrivers/STM32H7xx_HAL_Driver/Inc/Legacy \
+-ILib/compute \
+-ILib/compute/pid \
+-ILib/compute/wave \
+-ILib/embedded-cli \
+-ILib/parameter \
+-ILib/protocol/xlink \
+-ILib/serial \
+-ILib/ulog \
+-ILib/uorb \
 -IMiddlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2 \
 -IMiddlewares/Third_Party/FreeRTOS/Source/include \
--IMiddlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F
+-IMiddlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F \
+-IMy_Top/MC \
+-IMy_Top/Modules \
+-IMy_Top/Motor_Control \
+-IMy_Top/System
 
 
 
