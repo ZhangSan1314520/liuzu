@@ -21,6 +21,8 @@
         "Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2",
         "Middlewares/Third_Party/FreeRTOS/Source/include",
         "Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F",
+        "My_Top/LX224/Servo",
+        "My_Top/LX224/Servo_Control",
         "My_Top/MC",
         "My_Top/Modules",
         "My_Top/Motor_Control",

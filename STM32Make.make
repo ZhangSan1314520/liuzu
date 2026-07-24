@@ -137,6 +137,8 @@ Lib/compute/wave/wave_generator.cpp \
 Lib/parameter/parameter.cpp \
 Lib/serial/serial.cpp \
 Lib/uorb/uorb.cpp \
+My_Top/LX224/Servo/LX224_Bus.cpp \
+My_Top/LX224/Servo_Control/Servo_Manager.cpp \
 My_Top/MC/MC_Serial.cpp \
 My_Top/Modules/CLI_Module.cpp \
 My_Top/Motor_Control/FocMotor_ClosedLoop.cpp \
@@ -256,6 +258,8 @@ C_INCLUDES =  \
 -IMiddlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2 \
 -IMiddlewares/Third_Party/FreeRTOS/Source/include \
 -IMiddlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F \
+-IMy_Top/LX224/Servo \
+-IMy_Top/LX224/Servo_Control \
 -IMy_Top/MC \
 -IMy_Top/Modules \
 -IMy_Top/Motor_Control \
