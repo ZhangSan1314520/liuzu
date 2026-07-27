@@ -3,7 +3,7 @@
 #include "LX224_Bus.hpp"                                      // 引入单总线驱动
 #include <cstring>                                            // 提供 memcpy
 
-class Servo_Manager {                                         // 六足舵机管理器
+class Servo_Manager {                                         // 六舵机管理器
 public:
     bool init();                                              // 初始化 6 条总线
     bool set_id_map(const uint8_t ids[18]);                    // 设置 18 个舵机 ID 映射

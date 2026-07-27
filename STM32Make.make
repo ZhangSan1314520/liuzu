@@ -140,6 +140,9 @@ Lib/uorb/uorb.cpp \
 My_Top/LX224/Servo/LX224_Bus.cpp \
 My_Top/LX224/Servo_Control/Servo_Manager.cpp \
 My_Top/MC/MC_Serial.cpp \
+My_Top/MPU9250/imu_calibrator.cpp \
+My_Top/MPU9250/mahony_filter.cpp \
+My_Top/MPU9250/mpu9250.cpp \
 My_Top/Modules/CLI_Module.cpp \
 My_Top/Motor_Control/FocMotor_ClosedLoop.cpp \
 My_Top/Motor_Control/my_tim.cpp \
@@ -261,6 +264,7 @@ C_INCLUDES =  \
 -IMy_Top/LX224/Servo \
 -IMy_Top/LX224/Servo_Control \
 -IMy_Top/MC \
+-IMy_Top/MPU9250 \
 -IMy_Top/Modules \
 -IMy_Top/Motor_Control \
 -IMy_Top/System
