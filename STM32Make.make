@@ -137,6 +137,9 @@ Lib/compute/wave/wave_generator.cpp \
 Lib/parameter/parameter.cpp \
 Lib/serial/serial.cpp \
 Lib/uorb/uorb.cpp \
+My_Top/Hexapod/hexapod_controller.cpp \
+My_Top/Hexapod/hexapod_kinematics.cpp \
+My_Top/Hexapod/tripod_gait.cpp \
 My_Top/LX224/Servo/LX224_Bus.cpp \
 My_Top/LX224/Servo_Control/Servo_Manager.cpp \
 My_Top/MC/MC_Serial.cpp \
@@ -261,6 +264,7 @@ C_INCLUDES =  \
 -IMiddlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2 \
 -IMiddlewares/Third_Party/FreeRTOS/Source/include \
 -IMiddlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F \
+-IMy_Top/Hexapod \
 -IMy_Top/LX224/Servo \
 -IMy_Top/LX224/Servo_Control \
 -IMy_Top/MC \
