@@ -35,7 +35,7 @@
         "USE_HAL_DRIVER",
         "USE_PWR_LDO_SUPPLY"
       ],
-      "compilerPath": "/opt/arm-gnu-toolchain-14.2/bin/arm-none-eabi-g++"
+      "compilerPath": "/usr/bin/arm-none-eabi-g++"
     }
   ],
   "version": 4
