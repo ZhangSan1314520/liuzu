@@ -5,8 +5,8 @@
 #include "Servo_Manager.hpp"
 
 
-float jiao = 10;
-static uint8_t txFrame[10] = {
+int16_t jiao = -40;
+uint8_t txFrame[10] = {
     0x55, 0x55,
     0x02,
     0x07,
@@ -15,8 +15,6 @@ static uint8_t txFrame[10] = {
     0xF4, 0x01,
     0xD6
 };
-uint8_t test[]="123456789";
-
 
 HAL_StatusTypeDef laji = HAL_BUSY;
 void Task_Test(void *argument)
@@ -41,11 +39,10 @@ void Task_Test(void *argument)
     {
         // printf("laji:%d\r\n",M1.laji);
         // 腿 0 膝关节转到 +30°，300ms 完成
-        // g_servo_mgr.move_single(0, 1, jiao, 100);
-        // HAL_UART_Transmit_DMA(&huart1,(uint8_t*)"hellow\r\n", 10);
-        HAL_UART_Transmit_DMA(&huart1,(uint8_t*)test,10);
-        
+        g_servo_mgr.move_single(0, 1, jiao, 100);
+        // HAL_UART_Transmit_IT(&huart1, (uint8_t *)txFrame, 10);
         vTaskDelay(pdMS_TO_TICKS(300));
+        // jiao = (jiao+10)%180; //0 10 20 30 40 
         // printf("1-任务启动中\r\n");
     }
 }

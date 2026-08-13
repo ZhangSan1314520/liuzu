@@ -3,5 +3,5 @@
     "cortex-debug.openocdPath": "/usr/bin/openocd",
     "stm32-for-vscode.openOCDPath": "/usr/bin/openocd",
     "stm32-for-vscode.makePath": "/usr/bin/make",
-    "stm32-for-vscode.armToolchainPath": "/usr/bin",
+    "stm32-for-vscode.armToolchainPath": "/usr/bin"
 }

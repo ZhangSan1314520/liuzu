@@ -96,7 +96,7 @@ bool LX224_Bus::send_frame(uint8_t id, uint8_t cmd, const uint8_t* params, uint8
     tx_done_ = false;                                         // 清除发送完成标志
     xSemaphoreTake(tx_sem_, 0);                               // 清空发送信号量
     set_dir(Dir::TX);                                         // 切到发送方向
-    HAL_StatusTypeDef st = HAL_UART_Transmit_DMA(cfg_.huart, tx_buf_, frame_len); // DMA 发送
+    HAL_StatusTypeDef st = HAL_UART_Transmit_IT(cfg_.huart, tx_buf_, frame_len); // UART 中断发送
     return st == HAL_OK;                                      // 返回启动是否成功
 }
 
@@ -152,7 +152,7 @@ bool LX224_Bus::transceive(uint8_t id, uint8_t cmd,           // 一次完整收
     // 发送帧
     if (!send_frame(id, cmd, tx_params, tx_len)) return false; // 组帧失败返回
     if (!wait_tx_done(cfg_.tx_timeout_ms)) {                   // 等待发送完成
-        HAL_UART_AbortTransmit(cfg_.huart);                    // 发送超时中止 DMA
+        HAL_UART_AbortTransmit(cfg_.huart);                    // 发送超时中止中断传输
         set_dir(Dir::IDLE);                                    // 切回空闲
         return false;                                         // 返回失败
     }
@@ -163,19 +163,17 @@ bool LX224_Bus::transceive(uint8_t id, uint8_t cmd,           // 一次完整收
         return true;                                          // 写成功
     }
 
-    // 切接收并启动 DMA 空闲中断
+    // 切接收并启动 UART 空闲中断
     rx_done_ = false;                                          // 清接收完成标志
     rx_size_ = 0;                                              // 清接收字节数
     xSemaphoreTake(rx_sem_, 0);                                // 清空接收信号量
     set_dir(Dir::RX);                                          // 切到接收方向
-    if (HAL_UARTEx_ReceiveToIdle_DMA(cfg_.huart, rx_buf_, sizeof(rx_buf_)) != HAL_OK) { // 启动接收
+    if (HAL_UARTEx_ReceiveToIdle_IT(cfg_.huart, rx_buf_, sizeof(rx_buf_)) != HAL_OK) { // 启动接收
         set_dir(Dir::IDLE);                                    // 启动失败切回空闲
         return false;                                         // 返回失败
     }
-    __HAL_DMA_DISABLE_IT(cfg_.huart->hdmarx, DMA_IT_HT);        // 禁止半传输中断
-
     if (!wait_rx_done(timeout_ms)) {                           // 等待回包
-        HAL_UART_AbortReceive(cfg_.huart);                     // 接收超时中止 DMA
+        HAL_UART_AbortReceive(cfg_.huart);                     // 接收超时中止中断传输
         set_dir(Dir::IDLE);                                    // 切回空闲
         return false;                                         // 返回失败
     }
@@ -330,5 +328,3 @@ bool LX224_Bus::read_pos_multi(const uint8_t ids[], uint8_t n, LX224_ServoState 
     }
     return ok;                                              // 返回整体结果
 }
-
-

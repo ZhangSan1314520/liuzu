@@ -120,9 +120,9 @@ void StartDefaultTask(void *argument)
   for(;;)
   {
     HAL_GPIO_WritePin(LED1_GPIO_Port,LED1_Pin,GPIO_PIN_RESET);
-    osDelay(200);
+    osDelay(500);
     HAL_GPIO_WritePin(LED1_GPIO_Port,LED1_Pin,GPIO_PIN_SET);
-    osDelay(400);
+    osDelay(500);
   }
   /* USER CODE END StartDefaultTask */
 }
