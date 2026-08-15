@@ -24,12 +24,13 @@ LX224_Bus* LX224_Bus::find_instance(UART_HandleTypeDef* huart) { // 按 UART 查
 }
 
 void LX224_Bus::tx_cplt_trampoline(UART_HandleTypeDef* huart) { // 发送完成回调
-    auto* bus = find_instance(huart);                         // 查找对应实例
+    //auto关键字自动判断类型
+    LX224_Bus* bus = find_instance(huart);                         // 查找对应实例
     if (bus) bus->on_tx_complete();                          // 转发到成员函数
 }
 
 void LX224_Bus::rx_event_trampoline(UART_HandleTypeDef* huart, uint16_t size) { // 接收事件跳板
-    auto* bus = find_instance(huart);                         // 查找对应实例
+    LX224_Bus* bus = find_instance(huart);                         // 查找对应实例
     if (bus) bus->on_rx_event(size);                          // 转发到成员函数
 }
 
@@ -41,18 +42,26 @@ bool LX224_Bus::init(const LX224_BusCfg& cfg) {                // 总线初始�
 
     tx_sem_ = xSemaphoreCreateBinaryStatic(&tx_sem_buf_);    // 创建发送二值信号量
     rx_sem_ = xSemaphoreCreateBinaryStatic(&rx_sem_buf_);    // 创建接收二值信号量
-    xSemaphoreTake(tx_sem_, 0);                              // 初始清空发送信号量
-    xSemaphoreTake(rx_sem_, 0);                              // 初始清空接收信号量
+    xSemaphoreTake(tx_sem_, 0);// 等1 给0 初始清空发送信号量
+    xSemaphoreTake(rx_sem_, 0);// 等1 给0 初始清空接收信号量
 
     set_dir(Dir::IDLE);                                       // 初始方向空闲
+
+    // 启动函数	完成时调用的回调	                      触发条件
+    // HAL_UART_Receive_IT()	        RxCpltCallback	收满指定字节数
+    // HAL_UARTEx_ReceiveToIdle_IT()	RxEventCallback	检测到空闲或缓冲区收满
+    // HAL_UART_Transmit_IT()	        TxCpltCallback	全部数据发送完成
+    // HAL_UART_Receive_DMA()	        RxCpltCallback	收满指定字节数
+    // HAL_UARTEx_ReceiveToIdle_DMA()	RxEventCallback	检测到空闲或缓冲区收满
     register_instance(cfg_.huart, this);                       // 注册 UART 到实例映射
     cfg_.huart->TxCpltCallback = tx_cplt_trampoline;            // 绑定发送完成回调
     cfg_.huart->RxEventCallback = rx_event_trampoline;          // 绑定接收事件回调
     return true;                                              // 初始化成功
 }
 
+
 void LX224_Bus::set_dir(Dir d) {                               // 设置总线方向
-    if (d == Dir::TX) {                                       // 发送方向
+    if (d == Dir::TX) {                                        // 发送方向
         HAL_GPIO_WritePin(cfg_.rxe_port, cfg_.rxe_pin, GPIO_PIN_RESET); // 关闭 RX 使能
         delay_us(cfg_.dir_switch_delay_us);                   // 方向切换延时
         HAL_GPIO_WritePin(cfg_.txe_port, cfg_.txe_pin, GPIO_PIN_SET);   // 打开 TX 使能
@@ -83,7 +92,7 @@ void LX224_Bus::delay_us(uint32_t us) {                       // 微秒延时
 */                                                            // 帧格式注释
 bool LX224_Bus::send_frame(uint8_t id, uint8_t cmd, const uint8_t* params, uint8_t param_len) { // 组帧并发送
     if (param_len > 8) return false;                          // 参数太长返回失败
-    uint8_t len = param_len + 3;                              // Length = ID+Cmd+Params+Checksum
+    uint8_t len = param_len + 3;                              // len = Checksum+(ID+Cmd+Params)
     tx_buf_[0] = 0x55;                                        // 帧头字节 1
     tx_buf_[1] = 0x55;                                        // 帧头字节 2
     tx_buf_[2] = id;                                          // 设备 ID
@@ -91,27 +100,27 @@ bool LX224_Bus::send_frame(uint8_t id, uint8_t cmd, const uint8_t* params, uint8
     tx_buf_[4] = cmd;                                         // 指令码
     if (param_len > 0) memcpy(&tx_buf_[5], params, param_len); // 拷贝参数
     tx_buf_[5 + param_len] = lx224::checksum(&tx_buf_[2], len); // 填充校验和
-    uint16_t frame_len = len + 3;                             // 总帧长 = Length + 3
+    uint16_t frame_len = len + 3;                             // 总帧长 = len + (55 55 Checksum)
 
     tx_done_ = false;                                         // 清除发送完成标志
-    xSemaphoreTake(tx_sem_, 0);                               // 清空发送信号量
+    xSemaphoreTake(tx_sem_, 0);// 等1 给0 清空发送信号量
     set_dir(Dir::TX);                                         // 切到发送方向
     HAL_StatusTypeDef st = HAL_UART_Transmit_IT(cfg_.huart, tx_buf_, frame_len); // UART 中断发送
     return st == HAL_OK;                                      // 返回启动是否成功
 }
 
 bool LX224_Bus::wait_tx_done(uint32_t timeout_ms) {            // 等待发送完成
-    return xSemaphoreTake(tx_sem_, pdMS_TO_TICKS(timeout_ms)) == pdTRUE; // 获取信号量
+    return xSemaphoreTake(tx_sem_, pdMS_TO_TICKS(timeout_ms)) == pdTRUE; // 等1 给0 等待信号量被释放
 }
 
 bool LX224_Bus::wait_rx_done(uint32_t timeout_ms) {            // 等待接收完成
-    return xSemaphoreTake(rx_sem_, pdMS_TO_TICKS(timeout_ms)) == pdTRUE; // 获取信号量
+    return xSemaphoreTake(rx_sem_, pdMS_TO_TICKS(timeout_ms)) == pdTRUE; // 等1 给0 等待信号量被释放
 }
 
 void LX224_Bus::on_tx_complete() {                            // 发送完成中断回调
     tx_done_ = true;                                          // 置发送完成标志
     BaseType_t woken = pdFALSE;                               // 唤醒标志
-    xSemaphoreGiveFromISR(tx_sem_, &woken);                   // 中断中释放发送信号量
+    xSemaphoreGiveFromISR(tx_sem_, &woken);//将0变1 中断中释放发送信号量
     portYIELD_FROM_ISR(woken);                                // 请求上下文切换
 }
 
@@ -119,10 +128,18 @@ void LX224_Bus::on_rx_event(uint16_t size) {                  // 接收事件中
     rx_size_ = size;                                          // 保存接收字节数
     rx_done_ = true;                                          // 置接收完成标志
     BaseType_t woken = pdFALSE;                               // 唤醒标志
-    xSemaphoreGiveFromISR(rx_sem_, &woken);                    // 中断中释放接收信号量
+    xSemaphoreGiveFromISR(rx_sem_, &woken);// 将0变1 中断中释放接收信号量
     portYIELD_FROM_ISR(woken);                                // 请求上下文切换
 }
 
+
+/*parse_response 函数说明：
+* frame 中断实际收到的原数据 
+* size 中断实际收到的字节数 
+* id cmd 发送时候的 ID 和指令码 
+* out 解析输出参数缓冲区
+* out_len 解析输出参数长度
+*/
 bool LX224_Bus::parse_response(const uint8_t* frame, uint16_t size, // 解析回包
                                uint8_t id, uint8_t cmd,             // 期望 ID 和指令
                                uint8_t* out, uint8_t out_len) {    // 输出参数
@@ -130,14 +147,14 @@ bool LX224_Bus::parse_response(const uint8_t* frame, uint16_t size, // 解析回
     if (frame[0] != 0x55 || frame[1] != 0x55) return false;     // 帧头校验
     if (frame[2] != id) return false;                         // ID 校验
     uint8_t len = frame[3];                                    // 读取长度字段
-    if (len < 3 || len > 14) return false;                     // 长度范围检查
+    if (len < 3 || len > 7) return false;                     // 长度范围检查
     uint16_t frame_len = len + 3;                              // 计算总帧长
     if (size < frame_len) return false;                        // 接收不完整
     if (frame[4] != cmd) return false;                         // 指令码校验
     if (lx224::checksum(&frame[2], len) != frame[frame_len - 1]) return false; // 校验和校验
-    uint8_t param_len = len - 3;                               // 计算参数长度
+    uint8_t param_len = len - 3;                               // 计算输出参数长度
     if (out_len > 0) {                                         // 需要输出参数
-        if (param_len < out_len) return false;                 // 参数不够
+        if (param_len < out_len) return false;                 // 参数不够 没必要 ????
         memcpy(out, &frame[5], out_len);                       // 复制输出参数
     }
     return true;                                              // 解析成功
@@ -166,7 +183,7 @@ bool LX224_Bus::transceive(uint8_t id, uint8_t cmd,           // 一次完整收
     // 切接收并启动 UART 空闲中断
     rx_done_ = false;                                          // 清接收完成标志
     rx_size_ = 0;                                              // 清接收字节数
-    xSemaphoreTake(rx_sem_, 0);                                // 清空接收信号量
+    xSemaphoreTake(rx_sem_, 0); // 等1 给0 清空接收信号量
     set_dir(Dir::RX);                                          // 切到接收方向
     if (HAL_UARTEx_ReceiveToIdle_IT(cfg_.huart, rx_buf_, sizeof(rx_buf_)) != HAL_OK) { // 启动接收
         set_dir(Dir::IDLE);                                    // 启动失败切回空闲
@@ -177,7 +194,13 @@ bool LX224_Bus::transceive(uint8_t id, uint8_t cmd,           // 一次完整收
         set_dir(Dir::IDLE);                                    // 切回空闲
         return false;                                         // 返回失败
     }
-
+    /*parse_response 函数说明：
+    * rx_buf_ 中断实际收到的原数据 
+    * rx_size_ 中断实际收到的字节数 
+    * id cmd 发送时候的 ID 和指令码 
+    * rx_buf 解析输出参数缓冲区
+    * rx_len 解析输出参数长度
+    */
     bool ok = parse_response(rx_buf_, rx_size_, id, cmd, rx_buf, rx_len); // 解析回包
     set_dir(Dir::IDLE);                                        // 切回空闲
     return ok;                                                // 返回解析结果
@@ -187,21 +210,21 @@ bool LX224_Bus::send_cmd(uint8_t id, uint8_t cmd,              // 万能指令�
                          const uint8_t* params, uint8_t param_len, // 发送参数
                          uint8_t* rx_buf, uint8_t rx_len,         // 接收参数
                          uint32_t timeout_ms) {                    // 超时
-    return transceive(id, cmd, params, param_len, rx_buf, rx_len, timeout_ms); // 透传收发
+    return transceive(id, cmd, params, param_len, rx_buf, rx_len, timeout_ms); // 发送并接收
 }
 
 // 常用写指令实现 ------------------------------------------------- // 写指令实现区
 bool LX224_Bus::move(uint8_t id, uint16_t angle, uint16_t time_ms) { // 位置控制
     uint8_t p[4];                                             // 参数数组
-    p[0] = angle & 0xFF; p[1] = (angle >> 8) & 0xFF;         // 角度小端
-    p[2] = time_ms & 0xFF; p[3] = (time_ms >> 8) & 0xFF;     // 时间小端
+    p[0] = angle & 0xFF; p[1] = (angle >> 8) & 0xFF;         // 角度小端(先发低8位，再发高8位)
+    p[2] = time_ms & 0xFF; p[3] = (time_ms >> 8) & 0xFF;     // 时间小端(先发低8位，再发高8位)
     return transceive(id, lx224::MOVE_TIME_WRITE, p, 4, nullptr, 0); // 发送位置写指令
 }
 
 bool LX224_Bus::move_wait(uint8_t id, uint16_t angle, uint16_t time_ms) { // 预置位置
     uint8_t p[4];                                             // 参数数组
-    p[0] = angle & 0xFF; p[1] = (angle >> 8) & 0xFF;         // 角度小端
-    p[2] = time_ms & 0xFF; p[3] = (time_ms >> 8) & 0xFF;     // 时间小端
+    p[0] = angle & 0xFF; p[1] = (angle >> 8) & 0xFF;         // 角度小端(先发低8位，再发高8位)
+    p[2] = time_ms & 0xFF; p[3] = (time_ms >> 8) & 0xFF;     // 时间小端(先发低8位，再发高8位)
     return transceive(id, lx224::MOVE_TIME_WAIT_WRITE, p, 4, nullptr, 0); // 发送预置写指令
 }
 

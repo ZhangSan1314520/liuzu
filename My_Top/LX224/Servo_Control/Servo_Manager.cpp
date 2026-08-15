@@ -11,7 +11,7 @@ bool Servo_Manager::init() {                                  // 初始化 6 条
         1, 2, 3,   // 腿 4
         1, 2, 3,    // 腿 5
     };
-    set_id_map(default_ids);                                  // 写入默认映射
+    set_id_map(default_ids);// 转存18个舵机的 ID
 
     // 腿 0 总线配置
     LX224_BusCfg cfg0 = {                                     // 构造配置结构体
@@ -22,7 +22,7 @@ bool Servo_Manager::init() {                                  // 初始化 6 条
         .rxe_pin  = L1_RXEN_Pin,                              // RX 使能引脚
         .tx_timeout_ms = 50,                                  // 发送超时 50ms
         .rx_timeout_ms = 50,                                  // 接收超时 50ms
-        .dir_switch_delay_us = 200,                           // 方向切换延时 200us
+        .dir_switch_delay_us = 10,                           // 方向切换延时 10us ???待测试实际值
     };
     if (!buses_[0].init(cfg0)) return false;                  // 初始化失败返回
 
@@ -35,7 +35,7 @@ bool Servo_Manager::init() {                                  // 初始化 6 条
         .rxe_pin  = L2_RXEN_Pin,
         .tx_timeout_ms = 50,
         .rx_timeout_ms = 50,
-        .dir_switch_delay_us = 200,
+        .dir_switch_delay_us = 10,
     };
     if (!buses_[1].init(cfg1)) return false;
 
@@ -48,7 +48,7 @@ bool Servo_Manager::init() {                                  // 初始化 6 条
         .rxe_pin  = L3_RXEN_Pin,
         .tx_timeout_ms = 50,
         .rx_timeout_ms = 50,
-        .dir_switch_delay_us = 200,
+        .dir_switch_delay_us = 10,
     };
     if (!buses_[2].init(cfg2)) return false;
 
@@ -61,7 +61,7 @@ bool Servo_Manager::init() {                                  // 初始化 6 条
         .rxe_pin  = L4_RXEN_Pin,
         .tx_timeout_ms = 50,
         .rx_timeout_ms = 50,
-        .dir_switch_delay_us = 200,
+        .dir_switch_delay_us = 10,
     };
     if (!buses_[3].init(cfg3)) return false;
 
@@ -74,7 +74,7 @@ bool Servo_Manager::init() {                                  // 初始化 6 条
         .rxe_pin  = L5_RXEN_Pin,
         .tx_timeout_ms = 50,
         .rx_timeout_ms = 50,
-        .dir_switch_delay_us = 200,
+        .dir_switch_delay_us = 10,
     };
     if (!buses_[4].init(cfg4)) return false;
 
@@ -87,7 +87,7 @@ bool Servo_Manager::init() {                                  // 初始化 6 条
         .rxe_pin  = L6_RXEN_Pin,
         .tx_timeout_ms = 50,
         .rx_timeout_ms = 50,
-        .dir_switch_delay_us = 200,
+        .dir_switch_delay_us = 10,
     };
     if (!buses_[5].init(cfg5)) return false;
 
@@ -124,28 +124,28 @@ bool Servo_Manager::move_single(uint8_t leg_id, uint8_t joint_id, float angle_de
     return buses_[leg_id].move(id, protocol_val, time_ms);    // 发 move 指令
 }
 
-bool Servo_Manager::set_single_load(uint8_t leg_id, uint8_t joint_id, bool on) {
+bool Servo_Manager::set_single_load(uint8_t leg_id, uint8_t joint_id, bool on) { // 设置单个舵机力矩
     if (leg_id >= LEGS || joint_id >= JOINTS) return false;   // 越界检查
     uint8_t id = get_id(leg_id, joint_id);                    // 查表取 ID
     return buses_[leg_id].set_load(id, on);                   // 设置力矩
 }
 
-bool Servo_Manager::read_single_pos(uint8_t leg_id, uint8_t joint_id, float& angle_deg) {
+bool Servo_Manager::read_single_pos(uint8_t leg_id, uint8_t joint_id, float& angle_deg) {// 读取单个舵机位置
     if (leg_id >= LEGS || joint_id >= JOINTS) return false;   // 越界检查
     uint8_t id = get_id(leg_id, joint_id);                    // 查表取 ID
     uint16_t protocol_val = 0;                                // 协议值临时变量
     if (!buses_[leg_id].read_pos(id, protocol_val)) return false; // 读协议值
-    angle_deg = protocol_to_deg(protocol_val);                // 转角度返回
+    angle_deg = protocol_to_deg(protocol_val);                // 协议值转角度返回
     return true;
 }
 
-bool Servo_Manager::set_single_motor_speed(uint8_t leg_id, uint8_t joint_id, int16_t speed) {
+bool Servo_Manager::set_single_motor_speed(uint8_t leg_id, uint8_t joint_id, int16_t speed) {// 设置单个舵机电机速度
     if (leg_id >= LEGS || joint_id >= JOINTS) return false;   // 越界检查
     uint8_t id = get_id(leg_id, joint_id);                    // 查表取 ID
-    return buses_[leg_id].set_motor_speed(id, speed);         // 设置电机速度
+    return buses_[leg_id].set_motor_speed(id, speed);         // 设置电机速度 范围-1000~1000
 }
 
-bool Servo_Manager::set_single_led(uint8_t leg_id, uint8_t joint_id, bool on) {
+bool Servo_Manager::set_single_led(uint8_t leg_id, uint8_t joint_id, bool on) {// 设置单个舵机 LED
     if (leg_id >= LEGS || joint_id >= JOINTS) return false;   // 越界检查
     uint8_t id = get_id(leg_id, joint_id);                    // 查表取 ID
     return buses_[leg_id].set_led(id, on);                    // 设置 LED
@@ -161,7 +161,7 @@ bool Servo_Manager::set_all_load(bool on) {                   // 设置所有舵
     return ok;                                                // 返回结果
 }
 
-bool Servo_Manager::move_leg(uint8_t leg_id, const float angles_deg[3], uint16_t time_ms) {
+bool Servo_Manager::move_leg(uint8_t leg_id, const float angles_deg[3], uint16_t time_ms) {// 控制一条腿运动
     if (leg_id >= LEGS) return false;                         // 腿号越界检查
     bool ok = true;                                           // 成功标志
     for (uint8_t j = 0; j < JOINTS; j++) {                    // 遍历 3 个关节
@@ -195,7 +195,7 @@ bool Servo_Manager::read_all_positions(LX224_ServoState states[18]) { // 读取�
     return ok;                                                // 返回结果
 }
 
-LX224_Bus* Servo_Manager::get_bus(uint8_t leg_id) {           // 获取底层总线指针
+LX224_Bus* Servo_Manager::get_bus(uint8_t leg_id) {           // 获取底层总线指针(未使用)
     if (leg_id >= LEGS) return nullptr;                       // 越界返回空
     return &buses_[leg_id];                                   // 返回对应总线地址
 }
