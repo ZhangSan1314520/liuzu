@@ -19,6 +19,12 @@ public:
     // 读全部 18 个舵机位置到 states
     bool read_all_positions(LX224_ServoState states[18]);
 
+    // 读全部 18 个舵机温度到 states[].temp
+    bool read_all_temperatures(LX224_ServoState states[18]);
+
+    // 读全部 18 个舵机角度限制到 limits
+    bool read_all_angle_limits(LX224_AngleLimit limits[18]);
+
     // 直接访问底层总线（调试用）
     LX224_Bus* get_bus(uint8_t leg_id);
 
@@ -26,6 +32,8 @@ public:
     bool move_single(uint8_t leg_id, uint8_t joint_id, float angle_deg, uint16_t time_ms);
     bool set_single_load(uint8_t leg_id, uint8_t joint_id, bool on);
     bool read_single_pos(uint8_t leg_id, uint8_t joint_id, float& angle_deg);
+    bool read_single_temp(uint8_t leg_id, uint8_t joint_id, int8_t& temp);
+    bool read_single_angle_limit(uint8_t leg_id, uint8_t joint_id, LX224_AngleLimit& limit);
     bool set_single_motor_speed(uint8_t leg_id, uint8_t joint_id, int16_t speed);
     bool set_single_led(uint8_t leg_id, uint8_t joint_id, bool on);
 

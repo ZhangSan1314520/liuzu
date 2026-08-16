@@ -302,6 +302,14 @@ bool LX224_Bus::read_pos(uint8_t id, uint16_t& out) {          // 读位置
     return true;                                              // 成功
 }
 
+bool LX224_Bus::read_angle_limit(uint8_t id, uint16_t& min_angle, uint16_t& max_angle) { // 读角度限制
+    uint8_t p[4];                                             // 接收缓冲区
+    if (!transceive(id, lx224::ANGLE_LIMIT_READ, nullptr, 0, p, 4)) return false; // 发送读角度限制指令
+    min_angle = p[0] | (p[1] << 8);                           // 小端拼最小角度协议值
+    max_angle = p[2] | (p[3] << 8);                           // 小端拼最大角度协议值
+    return true;                                              // 成功
+}
+
 bool LX224_Bus::read_vin(uint8_t id, uint16_t& out) {          // 读电压
     uint8_t p[2];                                             // 接收缓冲区
     if (!transceive(id, lx224::VIN_READ, nullptr, 0, p, 2)) return false; // 发送读电压指令

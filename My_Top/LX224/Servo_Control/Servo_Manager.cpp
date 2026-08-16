@@ -139,6 +139,21 @@ bool Servo_Manager::read_single_pos(uint8_t leg_id, uint8_t joint_id, float& ang
     return true;
 }
 
+bool Servo_Manager::read_single_temp(uint8_t leg_id, uint8_t joint_id, int8_t& temp) { // 读取单个舵机温度
+    if (leg_id >= LEGS || joint_id >= JOINTS) return false;   // 越界检查
+    uint8_t id = get_id(leg_id, joint_id);                    // 查表取 ID
+    return buses_[leg_id].read_temp(id, temp);                // 读取温度并返回
+}
+
+bool Servo_Manager::read_single_angle_limit(uint8_t leg_id, uint8_t joint_id, LX224_AngleLimit& limit) { // 读取单个舵机角度限制
+    if (leg_id >= LEGS || joint_id >= JOINTS) return false;   // 越界检查
+    limit.id = get_id(leg_id, joint_id);                      // 记录舵机 ID
+    if (!buses_[leg_id].read_angle_limit(limit.id, limit.min_pos, limit.max_pos)) return false; // 读协议值
+    limit.min_angle_deg = protocol_to_deg(limit.min_pos);     // 最小协议值转应用层角度
+    limit.max_angle_deg = protocol_to_deg(limit.max_pos);     // 最大协议值转应用层角度
+    return true;                                              // 成功返回
+}
+
 bool Servo_Manager::set_single_motor_speed(uint8_t leg_id, uint8_t joint_id, int16_t speed) {// 设置单个舵机电机速度
     if (leg_id >= LEGS || joint_id >= JOINTS) return false;   // 越界检查
     uint8_t id = get_id(leg_id, joint_id);                    // 查表取 ID
@@ -189,6 +204,31 @@ bool Servo_Manager::read_all_positions(LX224_ServoState states[18]) { // 读取�
             if (!buses_[leg].read_pos(states[idx].id, protocol_val)) ok = false; // 读协议值
             states[idx].current_pos = protocol_val;           // 保存协议值 0~1000
             states[idx].angle_deg   = protocol_to_deg(protocol_val); // 保存角度 -120~120
+            idx++;                                            // 索引递增
+        }
+    }
+    return ok;                                                // 返回结果
+}
+
+bool Servo_Manager::read_all_temperatures(LX224_ServoState states[18]) { // 读取所有舵机温度
+    bool ok = true;                                           // 成功标志
+    uint16_t idx = 0;                                         // 状态数组索引
+    for (uint8_t leg = 0; leg < LEGS; leg++) {                // 遍历 6 条腿
+        for (uint8_t j = 0; j < JOINTS; j++) {                // 遍历 3 个关节
+            states[idx].id = get_id(leg, j);                  // 记录 ID
+            if (!buses_[leg].read_temp(states[idx].id, states[idx].temp)) ok = false; // 读取温度
+            idx++;                                            // 索引递增
+        }
+    }
+    return ok;                                                // 返回结果
+}
+
+bool Servo_Manager::read_all_angle_limits(LX224_AngleLimit limits[18]) { // 读取所有舵机角度限制
+    bool ok = true;                                           // 成功标志
+    uint16_t idx = 0;                                         // 限制数组索引
+    for (uint8_t leg = 0; leg < LEGS; leg++) {                // 遍历 6 条腿
+        for (uint8_t j = 0; j < JOINTS; j++) {                // 遍历 3 个关节
+            if (!read_single_angle_limit(leg, j, limits[idx])) ok = false; // 复用单个读取接口
             idx++;                                            // 索引递增
         }
     }

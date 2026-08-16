@@ -34,6 +34,7 @@ public:                                                       // 公共接口
 
     // 常用读指令                                          // 常用读指令声明区
     bool read_pos(uint8_t id, uint16_t& out);                 // 读位置
+    bool read_angle_limit(uint8_t id, uint16_t& min_angle, uint16_t& max_angle); // 读角度限制
     bool read_vin(uint8_t id, uint16_t& out);                 // 读电压
     bool read_temp(uint8_t id, int8_t& out);                  // 读温度
     bool read_mode(uint8_t id, uint8_t& mode, int16_t& speed); // 读电机模式

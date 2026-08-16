@@ -19,6 +19,15 @@ struct LX224_ServoState {                                     // 单个舵机状
     int32_t  distance;                                        // 转动距离 脉冲数
 };
 
+struct LX224_AngleLimit {                                     // 单个舵机角度限制结构体
+    uint8_t  id;                                              // 舵机 ID 号
+    uint16_t min_pos;                                         // 最小角度协议值 0~1000
+    uint16_t max_pos;                                         // 最大角度协议值 0~1000
+    float    min_angle_deg;                                   // 最小应用层角度 -120.0f ~ +120.0f
+    float    max_angle_deg;                                   // 最大应用层角度 -120.0f ~ +120.0f
+};
+
+
 struct LX224_BusCfg {                                         // 总线配置结构体
     UART_HandleTypeDef* huart;                                // UART 句柄
     GPIO_TypeDef*       txe_port;                             // TX 使能端口
