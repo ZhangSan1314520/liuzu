@@ -10,4 +10,4 @@ build/
 *.bin
 
 # IDE files
-.vscode/
+.vscode/ 

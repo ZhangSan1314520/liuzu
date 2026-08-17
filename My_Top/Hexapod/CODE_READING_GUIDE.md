@@ -110,11 +110,11 @@ hexapod::g_hexapod_controller.update(dt_seconds);
 | `Position3f` | 足端位置、安装点或机身偏移 | mm |
 | `JointAngles` | 运动学计算得到的三个机构角 | rad |
 | `servo_targets_deg_` | 完成零位和方向转换后的舵机角 | ° |
-| `move_time_ms` | LX224本次运动时间 | ms |
+| `move_time_ms` | LX224本次运动时间 | ms | 
 
 数组下标固定为：
 
-```text
+```text 
 leg   = 0~5：六条腿
 joint = 0：髋关节水平旋转
 joint = 1：第二关节俯仰
@@ -485,4 +485,13 @@ hexapod::g_hexapod_controller.update(...);
 10. 从哪里继续向下追踪到UART发送？
 
 以上问题能够回答后，就已经掌握了该模块的整体流程。之后再结合实机数据调整参数和验证公式。
+
+
+
+
+
+
+
+
+
 
