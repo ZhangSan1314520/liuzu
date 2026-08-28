@@ -1,140 +1,176 @@
-# 六足三角步态控制模块
+# 六足三脚步态控制模块
 
-## 模块范围
+## 1. 模块作用
 
-本模块移植自参考项目的六足控制算法，包含：
+本文件夹把归一化运动命令转换成18个LX224舵机目标：
 
-- 六足机构默认尺寸和安装位置。
-- 单腿三自由度正、逆运动学。
-- 1/3/5 腿与 2/4/6 腿交替的三角步态。
-- 直行、横移、原地旋转和平移转弯。
-- 机构关节角到 LX224 舵机角度的零位、方向和限位转换。
-- 通过现有 `Servo_Manager` 输出六条腿。
+~~~text
+运动命令
+    ↓
+六个足端轨迹
+    ↓
+六腿逆运动学
+    ↓
+18个机构关节角
+    ↓
+机械零位和安装方向转换
+    ↓
+Servo_Manager发送
+~~~
 
-本模块不包含遥控器、机械臂、MPU9250 姿态控制和 DMP。
+本模块不包含遥控器、MPU9250姿态控制、DMP和UART底层协议。
 
-## 文件说明
+## 2. 文件说明
 
-- `hexapod_types.hpp`：公共类型、机构配置、腿安装参数和状态码。
-- `hexapod_kinematics.hpp/.cpp`：单腿正运动学、逆运动学和工作空间检查。
-- `tripod_gait.hpp/.cpp`：参考项目的转弯圆心算法和两组三角步态轨迹。
-- `hexapod_controller.hpp/.cpp`：调用步态、转换舵机角并使用 `Servo_Manager` 下发。
+- **hexapod_types.hpp**
+  - 公共坐标、关节角、运动命令、机械配置和状态码。
 
-## 默认腿编号
+- **hexapod_kinematics.hpp/.cpp**
+  - 单条腿的正运动学和逆运动学。
+  - 目标不可达或关节超限时返回失败，不会强行截断角度。
 
-默认配置与参考项目一致：
+- **tripod_gait.hpp/.cpp**
+  - 只负责生成六个足端目标。
+  - 不计算关节角，也不发送舵机。
 
-```text
-               机器人前方
+- **hexapod_controller.hpp/.cpp**
+  - 连接步态、逆运动学、舵机角转换和Servo_Manager。
+  - 18个目标全部通过检查后才开始发送。
+
+- **USAGE.md**
+  - 初始化、站立、行走、停止和配置示例。
+
+- **CODE_READING_GUIDE.md**
+  - 按底层到上层的顺序阅读代码。
+
+## 3. 坐标和单位
+
+当前默认配置使用以下约定：
+
+~~~text
+足端位置和腿长：毫米
+运动学内部角度：弧度
+发送给LX224的角度：度
++Z：向上
+默认配置中的+Y：机器人前方
+正Yaw：从+Z方向看为逆时针
+~~~
+
+六条腿的足端X/Y坐标轴与机身X/Y坐标轴平行。每条腿朝向由
+stand_hip_yaw_rad 和舵机机械零位表示。
+
+## 4. 腿编号和三脚分组
+
+~~~text
+               机器人前方（+Y）
 
           腿0             腿3
           腿1             腿4
           腿2             腿5
-```
+~~~
 
-三角步态分组：
+三脚步态分为：
 
-```text
-A 组：腿0、腿2、腿4
-B 组：腿1、腿3、腿5
-```
+~~~text
+A组：腿0、腿2、腿4
+B组：腿1、腿3、腿5
+~~~
 
-## 默认舵机零位
+两组相差半个周期。默认每条腿有60%的时间着地，因此每次换脚前后
+存在短暂的六脚共同着地阶段。
 
-默认零位来自参考项目：
+## 5. 新步态怎样工作
 
-```text
-关节0：每条腿各自的安装朝向
-关节1：90°
-关节2：-40°
-```
+每条腿先根据平移和转向命令计算两个位置：
 
-方向默认全部为 `+1`。如果实机方向不同，只修改配置：
+~~~text
+前落点：摆动腿准备落下的位置
+后落点：支撑腿推动机身后的结束位置
+~~~
 
-```cpp
-hexapod::HexapodConfig config = hexapod::makeDefaultConfig();
+随后按周期运行：
 
-config.legs[0].servo_direction[0] = -1.0F;
-config.legs[0].servo_zero_rad[0] += 5.0F / 180.0F * hexapod::kPi;
+~~~text
+支撑相：前落点 → 后落点，脚保持贴地
+摆动相：后落点 → 前落点，同时抬脚
+~~~
 
-hexapod::g_hexapod_controller.setConfig(config);
+摆动腿的水平位置使用平滑插值，抬脚高度使用余弦曲线，因此起脚和
+落脚时不会出现原来半圆轨迹的高度突变。
+
+直行、横移、原地旋转和移动转弯共用这一套计算，不再使用虚拟转弯
+圆心、除以Yaw或立方根步幅公式。
+
+## 6. 运动命令
+
+三个命令统一使用 -1.0～1.0：
+
+~~~cpp
+hexapod::MotionCommand command;
+command.vx = 0.0F;   // 机身X方向
+command.vy = 0.3F;   // 机身Y方向，默认配置中为向前
+command.yaw = 0.0F;  // 绕Z轴旋转
+~~~
+
+超出范围的有限值会被限制到 -1.0～1.0。NaN或无穷大会被拒绝。
+X/Y对角命令会保持方向并自动归一化。
+
+当前命令不会瞬间跳到目标值，而是按照
+command_slew_per_second 平滑变化。正常停止时必须继续调用
+update()，直到 moving() 返回 false。
+
+## 7. 默认步态参数
+
+默认值位于 HexapodConfig：
+
+~~~text
+max_stride_mm             = 40 mm
+max_yaw_step_rad          = 10°
+step_height_mm            = 18 mm
+gait_period_ms            = 1000 ms
+stance_ratio              = 0.60
+command_deadband          = 0.02
+command_slew_per_second   = 2.0
+max_update_dt_seconds     = 0.06 s
+~~~
+
+这些是树脂结构机器人第一次架空测试使用的保守值，不代表最终最优值。
+
+## 8. 安全状态
+
+调用顺序必须是：
+
+~~~text
+g_servo_mgr.init()
+    ↓
+g_hexapod_controller.init()
+    ↓
+g_hexapod_controller.stand()
+    ↓
+周期调用update()
+~~~
+
+init()只计算并验证默认姿态，不会驱动舵机。只有stand()成功后，
+控制器才允许接收行走命令。
+
+逆运动学失败、舵机角度超限或通信失败后，控制器进入Fault：
+
+- 不再继续推进步态；
+- 不会自动卸力，舵机保持已有目标；
+- 排除原因后调用stand()，成功后恢复。
+
+stand()是强制回默认站姿，不等同于正常减速停车。正常停车使用
+stop()并继续周期调用update()。
+
+## 9. 当前接入状态
+
+目前工程中没有发现任务代码实际调用：
+
+~~~cpp
 hexapod::g_hexapod_controller.init();
-```
+hexapod::g_hexapod_controller.stand();
+hexapod::g_hexapod_controller.update();
+~~~
 
-`setConfig()` 后必须重新调用 `init()`。
-
-## 最小调用示例
-
-舵机管理器初始化完成后，初始化六足控制器：
-
-```cpp
-#include "hexapod_controller.hpp"
-
-g_servo_mgr.init();
-hexapod::g_hexapod_controller.init();
-hexapod::g_hexapod_controller.stand(1000U);
-```
-
-控制任务建议先使用 20 ms 周期：
-
-```cpp
-void Task_Hexapod(void *argument)
-{
-    TickType_t last_wake = xTaskGetTickCount();
-    const float dt_seconds = 0.02F;
-
-    hexapod::MotionCommand command;
-    command.vx = 30.0F;
-    command.vy = 0.0F;
-    command.yaw = 0.0F;
-    hexapod::g_hexapod_controller.setCommand(command);
-
-    while (true) {
-        const hexapod::ControlStatus status = hexapod::g_hexapod_controller.update(dt_seconds);
-        if (status != hexapod::ControlStatus::Ok) {
-            hexapod::g_hexapod_controller.stop();
-        }
-        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(20U));
-    }
-}
-```
-
-停止：
-
-```cpp
-hexapod::g_hexapod_controller.stop();
-```
-
-`stop()` 只把运动命令清零，下一次 `update()` 才会下发站立角度。
-
-## 运动命令
-
-为了保持参考项目行为，`vx、vy、yaw` 沿用原项目的输入尺度，不是严格物理单位：
-
-```text
-建议范围：-198 ~ 198
-低速调试：10 ~ 30
-最大步幅通常在命令约 60 时达到
-继续增大命令会缩短完整步态周期
-```
-
-示例：
-
-```cpp
-command = {30.0F, 0.0F, 0.0F};   // X 方向移动
-command = {0.0F, 30.0F, 0.0F};   // Y 方向移动
-command = {0.0F, 0.0F, 20.0F};   // 原地旋转
-command = {30.0F, 0.0F, 10.0F};  // 前进并转弯
-```
-
-## 实机调试顺序
-
-1. 机器人架空，暂时不要让足端接触地面。
-2. 先调用 `stand(2000)`，确认六条腿不会撞击机构。
-3. 分别检查六条腿的髋、膝、踝方向。
-4. 若方向错误，修改对应 `servo_direction` 为 `-1`。
-5. 若站立角偏移，修改对应 `servo_zero_rad`。
-6. 使用 `10~20` 的小命令测试三角步态。
-7. 确认腿编号和相位正确后再落地承重。
-
-当前 `Servo_Manager::move_leg()` 会逐个等待三个舵机命令发送完成，建议先保持 20 ms 或更慢的任务周期。后续可增加每条腿三帧合并发送，进一步提高控制频率。
+因此当前只是算法和舵机输出模块，尚未自动启动。接入前请先阅读
+USAGE.md，并将机器人架空确认腿号、机械零位和安装方向。

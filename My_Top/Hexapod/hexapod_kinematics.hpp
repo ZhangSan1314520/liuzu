@@ -17,7 +17,7 @@ public:
     bool inverse(const Position3f& position, JointAngles& angles) const;
 
 private:
-    const HexapodConfig& config_;                             // 外部机械配置，只读取不修改
+    const HexapodConfig& config_;                             // 控制器持有的长期配置，只读取不修改
 };
 
 } // namespace hexapod

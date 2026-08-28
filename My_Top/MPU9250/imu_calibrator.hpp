@@ -15,6 +15,12 @@ namespace imu
 class ImuCalibrator
 {
 public:
+    // 静止校准陀螺仪零偏；采样期间必须保持模块不动。
+    static bool calibrateGyroscope(
+        Mpu9250 &sensor,
+        uint16_t sample_count,
+        uint32_t sample_interval_ms = 5U);
+
     // 水平静止校准加速度零偏；默认假设机体 Z 轴朝上，测得 Z 轴应接近 +1g。
     static bool calibrateAccelerometerLevel(
         Mpu9250 &sensor,              // 已初始化的 MPU9250 对象。

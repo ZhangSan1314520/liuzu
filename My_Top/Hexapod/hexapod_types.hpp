@@ -22,11 +22,11 @@ struct JointAngles {
     float value[kJointCount] = {0.0F, 0.0F, 0.0F};
 };
 
-// 机器人移动命令。数值沿用原项目比例，不是实际速度单位。
+// 机器人移动命令，三个分量统一使用 -1.0 到 1.0 的归一化范围。
 struct MotionCommand {
-    float vx = 0.0F;                                         // X方向移动
-    float vy = 0.0F;                                         // Y方向移动
-    float yaw = 0.0F;                                        // 绕Z轴旋转
+    float vx = 0.0F;                                         // X方向，正负号表示相反方向
+    float vy = 0.0F;                                         // Y方向，正负号表示相反方向
+    float yaw = 0.0F;                                        // 绕Z轴旋转，正负号表示相反方向
 };
 
 // 单条腿的安装参数和舵机参数。
@@ -50,11 +50,14 @@ struct HexapodConfig {
     float joint2_max_rad = 0.5F * kPi;                        // 第二关节计算上限
     float joint3_min_rad = -(7.0F / 9.0F) * kPi;              // 第三关节计算下限
     float joint3_max_rad = -(1.0F / 6.0F) * kPi;              // 第三关节计算上限
-    float center_gain = 500.0F;                               // 转弯圆心距离调节参数
-    float max_step_radius_mm = 60.0F;                         // 最大步幅
-    float max_command = 198.0F;                               // 移动命令最大值
-    float min_lift_radius_mm = 15.0F;                         // 小步幅抬脚增强范围
-    float nominal_period_ms = 1000.0F;                        // 默认完整步态周期
+    float max_stride_mm = 40.0F;                              // 足端前后落点的最大距离
+    float max_yaw_step_rad = 10.0F / 180.0F * kPi;            // 一个周期内的最大转向角
+    float step_height_mm = 18.0F;                             // 摆动腿最大抬脚高度
+    float gait_period_ms = 1000.0F;                           // 完整步态周期
+    float stance_ratio = 0.60F;                               // 每条腿在一个周期中的着地比例
+    float command_deadband = 0.02F;                           // 小命令死区，避免原地抖动
+    float command_slew_per_second = 2.0F;                     // 命令每秒最大变化量
+    float max_update_dt_seconds = 0.06F;                      // 单次允许推进的最大时间
     LegConfig legs[kLegCount];                                // 六条腿的独立配置
 };
 
@@ -62,9 +65,12 @@ struct HexapodConfig {
 enum class ControlStatus : uint8_t {
     Ok = 0U,                                                  // 成功
     NotInitialized,                                          // 控制器未初始化
+    NotReady,                                                // 已初始化但尚未成功执行 stand()
     InvalidArgument,                                         // 输入参数错误
     KinematicsError,                                         // 足端位置无法转换为关节角
+    JointLimitError,                                         // 目标超过舵机安全角度
     ServoError,                                               // 舵机发送失败
+    Fault,                                                    // 上次更新失败，需要 stand() 恢复
 };
 
 // 创建默认机械参数和六条腿配置。

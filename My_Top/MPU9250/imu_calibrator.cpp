@@ -1,5 +1,7 @@
 #include "imu_calibrator.hpp"
 
+#include <math.h>
+
 // 本文件实现简单阻塞式校准流程。
 // 它不负责保存参数，只把计算出的校准值写回 Mpu9250 对象；保存到 Flash 由上层完成。
 namespace
@@ -7,6 +9,7 @@ namespace
 
 // 校准用常量。
 constexpr float kGravityMps2 = 9.80665F;
+constexpr float kMinimumAccelScale = 0.000001F; // 比例必须是有限正数，避免校准结果除零或反向。
 constexpr float kMinimumMagneticRadiusUt = 1.0F; // 某轴半径太小基本说明没有转够，不接受这次校准。
 constexpr uint16_t kMinimumMagneticSamples = 30U; // 至少需要这么多有效新磁场样本，防止空跑也写入参数。
 
@@ -27,19 +30,76 @@ void setIdentityMatrix(float matrix[3][3])
 namespace imu
 {
 
+// 静止时测得的平均角速度就是陀螺仪零偏。
+bool ImuCalibrator::calibrateGyroscope(
+    Mpu9250 &sensor,
+    uint16_t sample_count,
+    uint32_t sample_interval_ms)
+{
+    if (sample_count == 0U)
+    {
+        return false;
+    }
+
+    const ImuCalibration original = sensor.calibration();
+    ImuCalibration measurement_calibration = original;
+    // 清掉旧零偏，确保采样值没有重复扣除补偿。
+    measurement_calibration.gyro_bias_rads = {};
+    sensor.setCalibration(measurement_calibration);
+
+    Vector3f sum = {};
+    for (uint16_t index = 0U; index < sample_count; ++index)
+    {
+        ImuSample sample = {};
+        if (!sensor.read(sample))
+        {
+            sensor.setCalibration(original);
+            return false;
+        }
+
+        const Vector3f &gyro = sample.physical.angular_velocity_rads;
+        sum.x += gyro.x;
+        sum.y += gyro.y;
+        sum.z += gyro.z;
+
+        if (sample_interval_ms > 0U)
+        {
+            HAL_Delay(sample_interval_ms);
+        }
+    }
+
+    const float reciprocal_count = 1.0F / static_cast<float>(sample_count);
+    ImuCalibration result = original;
+    result.gyro_bias_rads.x = sum.x * reciprocal_count;
+    result.gyro_bias_rads.y = sum.y * reciprocal_count;
+    result.gyro_bias_rads.z = sum.z * reciprocal_count;
+    sensor.setCalibration(result);
+    return true;
+}
+
 // 水平校准只适合静止水平放置；如果机体倾斜，计算出来的零偏也会跟着错。
 bool ImuCalibrator::calibrateAccelerometerLevel(
     Mpu9250 &sensor,
     uint16_t sample_count,
     uint32_t sample_interval_ms)
 {
-    // 传感器没初始化或采样数为 0 时直接失败，不改动原来的校准参数。
-    if (!sensor.initialized() || (sample_count == 0U))
+    if (sample_count == 0U)
     {
         return false;
     }
 
     const ImuCalibration original = sensor.calibration();
+    // 水平校准会保留原比例，所以三个比例必须是可计算的有限正数。
+    if (!isfinite(original.accel_scale.x) ||
+        !isfinite(original.accel_scale.y) ||
+        !isfinite(original.accel_scale.z) ||
+        (original.accel_scale.x <= kMinimumAccelScale) ||
+        (original.accel_scale.y <= kMinimumAccelScale) ||
+        (original.accel_scale.z <= kMinimumAccelScale))
+    {
+        return false;
+    }
+
     ImuCalibration measurement_calibration = original;
     // 校准加速度前先临时去掉旧补偿，确保采样是真实测量值。
     measurement_calibration.accel_bias_mps2 = {};
@@ -50,17 +110,18 @@ bool ImuCalibrator::calibrateAccelerometerLevel(
     Vector3f sum = {};
     for (uint16_t index = 0U; index < sample_count; ++index)
     {
-        ImuData data = {};
+        ImuSample sample = {};
         // 采样期间任何一次主 IMU 读取失败，都恢复旧参数并退出。
-        if (!sensor.read(data))
+        if (!sensor.read(sample))
         {
             sensor.setCalibration(original);
             return false;
         }
 
-        sum.x += data.acceleration_mps2.x;
-        sum.y += data.acceleration_mps2.y;
-        sum.z += data.acceleration_mps2.z;
+        const Vector3f &acceleration = sample.physical.acceleration_mps2;
+        sum.x += acceleration.x;
+        sum.y += acceleration.y;
+        sum.z += acceleration.z;
 
         // 这里用 HAL_Delay，所以该校准函数适合启动/调试，不适合实时控制循环里调用。
         if (sample_interval_ms > 0U)
@@ -70,12 +131,15 @@ bool ImuCalibrator::calibrateAccelerometerLevel(
     }
 
     const float reciprocal_count = 1.0F / static_cast<float>(sample_count);
+    const Vector3f mean = {
+        sum.x * reciprocal_count,
+        sum.y * reciprocal_count,
+        sum.z * reciprocal_count};
     ImuCalibration result = original;
-    result.accel_bias_mps2.x = sum.x * reciprocal_count;
-    result.accel_bias_mps2.y = sum.y * reciprocal_count;
-    // 水平放置且 Z 朝上时，Z 轴应保留 +1g，只扣掉多出来的零偏。
-    result.accel_bias_mps2.z =
-        sum.z * reciprocal_count - kGravityMps2;
+    result.accel_bias_mps2.x = mean.x;
+    result.accel_bias_mps2.y = mean.y;
+    // 输出公式是 (测量值-偏置)*比例，因此 Z 偏置需要先除以保留的比例。
+    result.accel_bias_mps2.z = mean.z - kGravityMps2 / original.accel_scale.z;
     sensor.setCalibration(result);
     return true;
 }
@@ -87,9 +151,7 @@ bool ImuCalibrator::calibrateMagnetometer(
     uint32_t sample_interval_ms)
 {
     // 磁力计不可用时不能做 mag 校准；这种情况下系统仍可六轴运行。
-    if (!sensor.initialized() ||
-        !sensor.magnetometerAvailable() ||
-        (sample_count == 0U))
+    if (!sensor.magnetometerAvailable() || (sample_count == 0U))
     {
         return false;
     }
@@ -108,17 +170,17 @@ bool ImuCalibrator::calibrateMagnetometer(
 
     for (uint16_t index = 0U; index < sample_count; ++index)
     {
-        ImuData data = {};
-        if (!sensor.read(data))
+        ImuSample sample = {};
+        if (!sensor.read(sample))
         {
             sensor.setCalibration(original);
             return false;
         }
 
         // 只统计新磁场样本，复用的 last_mag 不进入 min/max，避免重复计数。
-        if (data.magnetic_valid && data.magnetic_updated)
+        if (sample.physical.magnetic_valid && sample.physical.magnetic_updated)
         {
-            const Vector3f &magnetic = data.magnetic_field_ut;
+            const Vector3f &magnetic = sample.physical.magnetic_field_ut;
             // 第一帧有效磁场同时初始化最小值和最大值。
             if (valid_count == 0U)
             {

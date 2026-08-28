@@ -1,6 +1,6 @@
 // MPU9250/AK8963 底层驱动接口。
 // 这个头文件只放类型、类和函数声明；所有寄存器操作与算法细节都在 mpu9250.cpp。
-// 上层任务通常只需要创建 Mpu9250、调用 init/read，再把 ImuData 交给 MahonyFilter。
+// 上层任务通常只需要创建 Mpu9250、调用 init/read，再把 sample.physical 交给 MahonyFilter。
 #pragma once
 
 #include <stdint.h>
@@ -18,8 +18,9 @@ struct Vector3f
     float z; // Z 轴分量。
 };
 
-// 传感器坐标到机体坐标的轴映射。
-// x/y/z_index 取 0/1/2 表示原始 X/Y/Z，x/y/z_sign 取 1 或 -1 表示是否反向。
+// MPU 坐标到机体坐标的轴映射。
+// x/y/z_index 取 0/1/2 表示 MPU X/Y/Z，x/y/z_sign 取 1 或 -1 表示是否反向。
+// 轴映射必须保持右手坐标系，否则四元数融合的旋转方向会错误。
 struct AxisTransform
 {
     uint8_t x_index; // 输出 X 轴取自输入的第几个轴。
@@ -30,9 +31,10 @@ struct AxisTransform
     int8_t z_sign;   // 输出 Z 轴符号，必须为 1 或 -1。
 };
 
-// MPU9250 原始计数值。
+// MPU9250/AK8963 寄存器原始计数值。
 // 加速度、陀螺仪、温度来自 MPU9250 的一次 14 字节连续读取；
-// 磁力计来自 AK8963，可能低于主循环频率，所以用 magnetic_updated 标记是否是新样本。
+// mag_x/y/z 保留 AK8963 芯片原始坐标，不做轴变换和校准。
+// 磁力计独立更新，所以九轴原始值并不是严格同一时刻的快照。
 struct ImuRawData
 {
     int16_t accel_x;     // 加速度 X 原始计数。
@@ -41,12 +43,12 @@ struct ImuRawData
     int16_t gyro_x;      // 陀螺仪 X 原始计数。
     int16_t gyro_y;      // 陀螺仪 Y 原始计数。
     int16_t gyro_z;      // 陀螺仪 Z 原始计数。
-    int16_t mag_x;       // 磁力计 X 原始计数，来自上一帧或本帧 AK8963 数据。
-    int16_t mag_y;       // 磁力计 Y 原始计数。
-    int16_t mag_z;       // 磁力计 Z 原始计数。
+    int16_t mag_x;       // AK8963 X 轴原始计数，可能是最近一次有效样本。
+    int16_t mag_y;       // AK8963 Y 轴原始计数，可能是最近一次有效样本。
+    int16_t mag_z;       // AK8963 Z 轴原始计数，可能是最近一次有效样本。
     int16_t temperature; // MPU9250 温度原始计数。
-    bool magnetic_valid; // true 表示 mag_x/y/z 当前可用于六轴到九轴融合判断。
-    bool magnetic_updated; // true 表示本次读取拿到了 AK8963 新样本。
+    bool magnetic_valid; // true 表示磁场样本通信正常、未溢出且没有过期。
+    bool magnetic_updated; // true 表示本次调用读取到了新的 AK8963 样本。
 };
 
 // 已换算并应用校准后的物理量。
@@ -60,6 +62,14 @@ struct ImuData
     float temperature_c;            // 芯片温度，单位摄氏度。
     bool magnetic_valid;            // 磁场数据是否可信。
     bool magnetic_updated;          // 磁场数据是否为本次读取的新数据。
+};
+
+// 一次驱动读取的完整结果。
+// raw 保留寄存器原始计数，physical 是同次读取换算、统一坐标并校准后的物理量。
+struct ImuSample
+{
+    ImuRawData raw;
+    ImuData physical;
 };
 
 // 运行时校准参数。
@@ -104,13 +114,13 @@ enum class DlpfBandwidth : uint8_t
 };
 
 // 传感器初始化参数。
-// 默认配置约为 200Hz 主采样、41Hz DLPF、加速度 +-8g、陀螺仪 +-2000dps。
+// 默认配置约为 100Hz 主采样、41Hz DLPF、加速度 +-8g、陀螺仪 +-2000dps。
 struct Mpu9250Config
 {
     AccelRange accel_range;       // 加速度满量程，影响计数到 m/s^2 的换算比例。
     GyroRange gyro_range;         // 陀螺仪满量程，影响计数到 rad/s 的换算比例。
     DlpfBandwidth bandwidth;      // 内部数字低通滤波带宽，太高会吵，太低会慢。
-    uint8_t sample_rate_divider;  // 采样分频；DLPF 开启时基础频率约 1kHz，4 表示约 200Hz。
+    uint8_t sample_rate_divider;  // 采样分频；DLPF 开启时基础频率约 1kHz，9 表示约 100Hz。
     bool enable_magnetometer;     // 是否初始化 AK8963；关闭后姿态融合只能使用六轴。
     uint32_t io_timeout_ms;       // HAL I2C 读写超时时间。
 };
@@ -139,29 +149,19 @@ public:
     static ImuCalibration defaultCalibration();
     static AxisTransform identityTransform();
 
+    // true 表示 MPU 主芯片可用；AK8963 失败时仍返回 true，可通过 available/status 判断六轴降级。
     bool init();
     bool init(const Mpu9250Config &config);
-    // 只检查 WHO_AM_I，不会重新配置芯片。
-    bool isConnected();
-    // 读取原始计数值；磁力计异常时主加速度/陀螺仪仍可返回 true，姿态融合会自动退回六轴。
-    bool readRaw(ImuRawData &data);
-    // 读取并换算为物理量。
-    bool read(ImuData &data);
-    // 推荐实时任务使用这个重载，保证 raw 和 data 来自同一次采样。
-    bool read(ImuRawData &raw, ImuData &data);
-    // 静止时采样求陀螺仪零偏，校准期间请保持模块不动。
-    bool calibrateGyroscope(uint16_t sample_count, uint32_t sample_interval_ms = 5U);
+    // 主要读取接口：同时获得原始计数和物理量，避免重复读取造成样本不一致。
+    // 磁力计异常时仍返回 true，并通过 magnetic_valid=false 通知上层退回六轴。
+    bool read(ImuSample &sample);
 
     void setCalibration(const ImuCalibration &calibration);
     const ImuCalibration &calibration() const;
-    // 设置 MPU9250 加速度/陀螺仪坐标到机体坐标的映射。
-    void setImuAxisTransform(const AxisTransform &transform);
-    // 设置 AK8963 磁力计坐标到机体坐标的映射；磁力计芯片方向常常和 MPU 本体不同。
-    void setMagAxisTransform(const AxisTransform &transform);
+    // 设置整个模块从 MPU 坐标到机体坐标的映射；无效或左手映射会返回 false。
+    bool setAxisTransform(const AxisTransform &transform);
 
-    bool initialized() const;
     bool magnetometerAvailable() const;
-    uint8_t whoAmI() const;
     Mpu9250Status status() const;
 
 private:
@@ -171,6 +171,7 @@ private:
     bool writeMagRegister(uint8_t reg, uint8_t value);
     bool readMagRegisters(uint8_t reg, uint8_t *data, uint16_t length);
     bool initMagnetometer();
+    bool readRaw(ImuRawData &data);
     bool updateMagnetometer(ImuRawData &data);
     bool validTransform(const AxisTransform &transform) const;
     Vector3f applyTransform(const Vector3f &value, const AxisTransform &transform) const;
@@ -180,16 +181,15 @@ private:
 
     I2C_HandleTypeDef *i2c_;       // CubeMX 生成的 I2C 句柄，不由本类释放。
     uint8_t address_;              // MPU9250 7 位 I2C 地址。
-    uint8_t who_am_i_;             // 最近一次读到的 WHO_AM_I 值，便于调试。
     Mpu9250Config config_;         // 当前初始化配置。
     ImuCalibration calibration_;   // 当前运行时校准参数。
-    AxisTransform imu_transform_;  // 加速度/陀螺仪坐标映射。
-    AxisTransform mag_transform_;  // 磁力计坐标映射。
+    AxisTransform axis_transform_; // MPU 坐标到机体坐标的统一映射。
     Mpu9250Status status_;         // 最近一次操作状态。
     float accel_scale_mps2_;       // 加速度每 LSB 对应的 m/s^2。
     float gyro_scale_rads_;        // 陀螺仪每 LSB 对应的 rad/s。
     float mag_factory_adjust_[3];  // AK8963 出厂灵敏度修正系数。
     int16_t last_mag_[3];          // 最近一次有效磁力计原始值，用于主循环快于磁力计时复用。
+    uint32_t last_mag_update_ms_;  // 最近一次新磁场样本的系统毫秒时间。
     bool initialized_;             // 主芯片是否已经初始化完成。
     bool magnetometer_available_;  // AK8963 是否已经初始化完成。
     bool has_magnetic_sample_;     // 是否至少读到过一次有效磁场样本。

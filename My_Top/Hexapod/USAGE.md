@@ -1,187 +1,178 @@
-# 六足控制最小调用方法
+# 六足控制调用方法
 
 ## 1. 初始化
 
-必须先初始化现有舵机管理器，再初始化六足控制器：
+必须先初始化舵机管理器，再初始化六足算法，最后发送默认站姿：
 
-```cpp
+~~~cpp
 #include "Servo_Manager.hpp"
 #include "hexapod_controller.hpp"
 
 bool initHexapod()
 {
-    if (!g_servo_mgr.init()) {
-        return false;
-    }
+    if (!g_servo_mgr.init()) return false;
+    if (!hexapod::g_hexapod_controller.init()) return false;
 
-    if (!hexapod::g_hexapod_controller.init()) {
-        return false;
-    }
-
-    // 用 1 秒缓慢进入默认站立姿态。
-    return hexapod::g_hexapod_controller.stand(1000U) ==
+    // 首次测试必须架空机器人。
+    return hexapod::g_hexapod_controller.stand(2000U) ==
            hexapod::ControlStatus::Ok;
 }
-```
+~~~
 
-首次测试必须将机器人架空，避免零位或方向不一致导致机构碰撞。
+init()只计算和检查，不发送舵机命令。stand()成功前不能行走。
 
 ## 2. 设置运动命令
 
-控制器不依赖遥控器，直接设置运动命令即可：
+vx、vy、yaw统一使用 -1.0～1.0：
 
-```cpp
+~~~cpp
 hexapod::MotionCommand command;
-command.vx = 20.0F;
-command.vy = 0.0F;
+command.vx = 0.0F;
+command.vy = 0.20F;  // 默认配置中，正Y为机器人前方
 command.yaw = 0.0F;
 
-hexapod::g_hexapod_controller.setCommand(command);
-```
+if (!hexapod::g_hexapod_controller.setCommand(command)) {
+    // 控制器未就绪、处于故障状态或命令无效。
+}
+~~~
 
-三个命令的含义：
+常用示例：
 
-```text
-vx   ：机身 X 方向运动
-vy   ：机身 Y 方向运动
-yaw  ：绕机身 Z 轴旋转
-```
+~~~cpp
+command = {0.0F,  0.20F, 0.0F};  // 前进
+command = {0.0F, -0.20F, 0.0F};  // 后退
+command = {0.20F, 0.0F,  0.0F};  // X方向横移
+command = {0.0F,  0.0F,  0.2F};  // 原地旋转
+command = {0.0F,  0.2F,  0.1F};  // 前进并转弯
+~~~
 
-为了保持参考项目行为，这些值沿用原算法的输入尺度，不是毫米每秒或弧度每秒。
-
-建议调试范围：
-
-```text
-首次架空测试：10~20
-正常允许范围：-198~198
-```
-
-常用命令：
-
-```cpp
-command = {20.0F, 0.0F, 0.0F};   // X 方向运动
-command = {0.0F, 20.0F, 0.0F};   // Y 方向运动
-command = {0.0F, 0.0F, 15.0F};   // 原地旋转
-command = {20.0F, 0.0F, 10.0F};  // 移动并转弯
-
-hexapod::g_hexapod_controller.setCommand(command);
-```
+首次架空测试建议使用0.10～0.20，不要直接使用1.0。
 
 ## 3. 周期调用
 
-当前舵机管理器逐个发送 18 个舵机命令，建议先使用 20 ms 控制周期：
+建议先使用20ms周期：
 
-```cpp
+~~~cpp
 void Task_Hexapod(void *argument)
 {
     TickType_t last_wake = xTaskGetTickCount();
-    constexpr TickType_t task_period = pdMS_TO_TICKS(20U);
-    constexpr float dt_seconds = 0.02F;
 
     while (true) {
         const hexapod::ControlStatus status =
-            hexapod::g_hexapod_controller.update(dt_seconds);
+            hexapod::g_hexapod_controller.update(0.02F);
 
         if (status != hexapod::ControlStatus::Ok) {
-            // 清零运动命令，下一次成功更新时回到站立状态。
-            hexapod::g_hexapod_controller.stop();
+            // 保存status并停止设置新命令。
+            // 故障后控制器不会继续推进步态，也不会自动卸力。
         }
 
-        vTaskDelayUntil(&last_wake, task_period);
+        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(20U));
     }
 }
-```
+~~~
 
-传给 `update()` 的时间必须和任务实际周期一致：
-
-```text
-10 ms → update(0.01F)
-20 ms → update(0.02F)
-50 ms → update(0.05F)
-```
-
-控制器按真实时间推进步态相位，因此改变任务周期不会直接改变完整步态周期。
+dt必须等于实际任务周期，且默认不能超过0.06秒。如果一次update()执行
+超过20ms，先改为50ms周期，并调用update(0.05F)。
 
 ## 4. 停止和站立
 
-停止行走：
+正常减速停止：
 
-```cpp
+~~~cpp
 hexapod::g_hexapod_controller.stop();
-```
+~~~
 
-`stop()` 只将运动命令清零，必须继续周期调用 `update()`，站立角度才会下发。
+stop()后必须继续周期调用update()。当moving()返回false时，平滑停止
+完成。
 
-主动进入站立姿态：
+强制回默认站姿：
 
-```cpp
-const hexapod::ControlStatus status =
+~~~cpp
+hexapod::ControlStatus status =
     hexapod::g_hexapod_controller.stand(1000U);
-```
+~~~
 
-参数 `1000U` 表示舵机使用 1000 ms 移动到默认站立角度。
+stand()会清除命令、机身偏移和步态相位。它用于上电站立和故障恢复，
+不建议代替正常行走中的stop()。
 
-## 5. 调整机身位置
+## 5. 设置机身位置
 
-设置机身相对默认站立位置的偏移：
+只能在机器人停止时设置：
 
-```cpp
-hexapod::Position3f body_position;
-body_position.x = 0.0F;
-body_position.y = 0.0F;
-body_position.z = 10.0F;
+~~~cpp
+hexapod::Position3f body = {0.0F, 0.0F, 10.0F};
+bool ok = hexapod::g_hexapod_controller.setBodyPosition(body);
+~~~
 
-hexapod::g_hexapod_controller.setBodyPosition(body_position);
-```
+单位为毫米，正Z表示机身向上。新位置在下一次update()中检查可达性。
 
-单位为毫米。修改后由后续 `update()` 计算新的六腿目标角度。
+## 6. 修改配置
 
-## 6. 修改舵机方向和零位
+配置应在init()之前修改：
 
-如果实机方向或零位不一致，在控制器初始化前修改配置：
-
-```cpp
+~~~cpp
 hexapod::HexapodConfig config = hexapod::makeDefaultConfig();
 
-// 示例：反转腿0髋关节方向。
 config.legs[0].servo_direction[0] = -1.0F;
-
-// 示例：腿0髋关节零位增加5度。
 config.legs[0].servo_zero_rad[0] +=
     5.0F / 180.0F * hexapod::kPi;
 
-hexapod::g_hexapod_controller.setConfig(config);
-hexapod::g_hexapod_controller.init();
-```
+config.max_stride_mm = 30.0F;
+config.step_height_mm = 15.0F;
 
-调用 `setConfig()` 后必须重新调用 `init()`。
+if (!hexapod::g_hexapod_controller.setConfig(config)) {
+    // 配置无效。
+}
 
-数组下标定义：
+if (!hexapod::g_hexapod_controller.init()) {
+    // 默认站姿不可达或舵机角度超限。
+}
+~~~
 
-```text
-legs[0~5]              ：腿0到腿5
-servo_direction[0~2]  ：髋、膝、踝方向
-servo_zero_rad[0~2]   ：髋、膝、踝零位
-```
+setConfig()成功后必须重新调用init()和stand()。
 
 ## 7. 状态码
 
-`update()` 和 `stand()` 返回 `ControlStatus`：
+~~~text
+Ok                执行成功
+NotInitialized    尚未成功调用init()
+NotReady          init()成功，但尚未成功执行stand()
+InvalidArgument   dt无效、为零或过大
+KinematicsError   足端不可达或逆运动学失败
+JointLimitError   目标超过舵机安全限位
+ServoError        舵机命令发送失败
+Fault             上一次更新失败，等待stand()恢复
+~~~
 
-```text
-Ok                 ：执行成功
-NotInitialized     ：尚未调用 init()
-InvalidArgument    ：调用周期参数无效
-KinematicsError    ：足端超出工作空间或逆运动学失败
-ServoError         ：舵机命令发送失败
-```
+发生KinematicsError、JointLimitError或ServoError后：
 
-## 8. 推荐调试顺序
+1. 不要继续设置新命令。
+2. 检查参数、机械干涉和通信。
+3. 确认安全后调用stand()恢复。
 
-1. 将机器人架空。
-2. 调用 `init()`，但暂时不要发送行走命令。
-3. 调用 `stand(1000U)`，检查六条腿默认站立姿态。
-4. 检查每条腿三个关节的方向和零位。
-5. 使用 `10~20` 的小命令测试直行。
-6. 再测试横移、原地旋转和移动转弯。
-7. 全部正确后再让机器人落地承重。
+## 8. 调试数据
+
+~~~cpp
+const hexapod::Position3f* feet =
+    hexapod::g_hexapod_controller.footTargets();
+const hexapod::JointAngles* joints =
+    hexapod::g_hexapod_controller.jointTargets();
+const float (*servos)[hexapod::kJointCount] =
+    hexapod::g_hexapod_controller.servoTargetsDeg();
+~~~
+
+footTargets()是最新轨迹目标。jointTargets()和servoTargetsDeg()只保存
+最近一次通过整帧检查的数据。
+
+## 9. 首次调试顺序
+
+1. 架空机器人。
+2. 确认18个舵机ID、方向和六条总线。
+3. 调用init()和stand(2000U)。
+4. 使用0.10前进命令检查A/B三脚分组。
+5. 再测试横移、旋转和混合运动。
+6. 测量update()耗时和FreeRTOS任务栈余量。
+7. 全部正确后再落地承重。
+
+步态计算不使用动态内存，但局部数组会占用数百字节任务栈，必须实测
+栈余量。

@@ -17,7 +17,6 @@ constexpr uint8_t kMpuGyroConfig = 0x1BU;
 constexpr uint8_t kMpuAccelConfig = 0x1CU;
 constexpr uint8_t kMpuAccelConfig2 = 0x1DU;
 constexpr uint8_t kMpuInterruptPinConfig = 0x37U;
-constexpr uint8_t kMpuInterruptEnable = 0x38U;
 constexpr uint8_t kMpuAccelOutput = 0x3BU; // 从这里开始连续 14 字节：accel(6) + temp(2) + gyro(6)。
 
 // AK8963 磁力计寄存器地址。MPU9250 里磁力计是独立 I2C 从机。
@@ -40,6 +39,7 @@ constexpr uint8_t kMagContinuous100Hz16Bit = 0x16U; // 0x10 表示 16 位输出�
 constexpr float kGravityMps2 = 9.80665F;
 constexpr float kDegreesToRadians = 0.01745329251994329577F;
 constexpr float kMagUtPerLsb16Bit = 0.15F;
+constexpr uint32_t kMagneticStaleTimeoutMs = 50U; // 超过该时间没有新磁场就退回六轴。
 
 // MPU9250 主数据寄存器是高字节在前。
 int16_t readBigEndianInt16(const uint8_t *data)
@@ -75,16 +75,15 @@ namespace imu
 Mpu9250::Mpu9250(I2C_HandleTypeDef *i2c, uint8_t address)
     : i2c_(i2c),
       address_(address),
-      who_am_i_(0U),
       config_(defaultConfig()),
       calibration_(defaultCalibration()),
-      imu_transform_(identityTransform()),
-      mag_transform_(identityTransform()),
+      axis_transform_(identityTransform()),
       status_(Mpu9250Status::NotInitialized),
       accel_scale_mps2_(0.0F),
       gyro_scale_rads_(0.0F),
       mag_factory_adjust_{1.0F, 1.0F, 1.0F},
       last_mag_{0, 0, 0},
+      last_mag_update_ms_(0U),
       initialized_(false),
       magnetometer_available_(false),
       has_magnetic_sample_(false)
@@ -101,10 +100,10 @@ Mpu9250Config Mpu9250::defaultConfig()
     config.gyro_range = GyroRange::Dps2000;
     // 41Hz 是一个折中值：姿态响应还够快，同时能压住部分机械振动。
     config.bandwidth = DlpfBandwidth::Hz41;
-    // DLPF 开启时内部采样基准约 1kHz，divider=4 得到 1kHz/(1+4)=200Hz。
-    config.sample_rate_divider = 4U;
+    // DLPF 开启时内部采样基准约 1kHz，divider=9 得到 1kHz/(1+9)=100Hz。
+    config.sample_rate_divider = 9U;
     config.enable_magnetometer = true;
-    config.io_timeout_ms = 20U;
+    config.io_timeout_ms = 5U;
     return config;
 }
 
@@ -146,10 +145,23 @@ bool Mpu9250::init(const Mpu9250Config &config)
     initialized_ = false;
     magnetometer_available_ = false;
     has_magnetic_sample_ = false;
-    who_am_i_ = 0U;
+    last_mag_[0] = 0;
+    last_mag_[1] = 0;
+    last_mag_[2] = 0;
+    last_mag_update_ms_ = 0U;
 
+    // 先校验枚举底层值，避免非法配置被移位后写进量程或滤波寄存器。
+    const uint8_t accel_range_value = static_cast<uint8_t>(config.accel_range);
+    const uint8_t gyro_range_value = static_cast<uint8_t>(config.gyro_range);
+    const uint8_t bandwidth_value = static_cast<uint8_t>(config.bandwidth);
     // address_ 是 7 位 I2C 地址，所以合法范围最大 0x7F；timeout 为 0 会让 HAL 调用不可靠。
-    if ((i2c_ == nullptr) || (address_ > 0x7FU) || (config.io_timeout_ms == 0U))
+    if ((i2c_ == nullptr) ||
+        (address_ > 0x7FU) ||
+        (config.io_timeout_ms == 0U) ||
+        (accel_range_value > static_cast<uint8_t>(AccelRange::G16)) ||
+        (gyro_range_value > static_cast<uint8_t>(GyroRange::Dps2000)) ||
+        (bandwidth_value < static_cast<uint8_t>(DlpfBandwidth::Hz184)) ||
+        (bandwidth_value > static_cast<uint8_t>(DlpfBandwidth::Hz5)))
     {
         status_ = Mpu9250Status::InvalidArgument;
         return false;
@@ -158,14 +170,15 @@ bool Mpu9250::init(const Mpu9250Config &config)
     config_ = config;
     updateScaleFactors();
 
-    // 先确认主芯片身份，避免对错误设备写入配置寄存器。
-    if (!readMpuRegisters(kMpuWhoAmIRegister, &who_am_i_, 1U))
+    // 身份值只在初始化时使用，不需要长期保存在对象中。
+    uint8_t identity = 0U;
+    if (!readMpuRegisters(kMpuWhoAmIRegister, &identity, 1U))
     {
         status_ = Mpu9250Status::MpuReadFailed;
         return false;
     }
 
-    if (who_am_i_ != kMpuExpectedWhoAmI)
+    if (identity != kMpuExpectedWhoAmI)
     {
         status_ = Mpu9250Status::MpuNotFound;
         return false;
@@ -187,60 +200,34 @@ bool Mpu9250::init(const Mpu9250Config &config)
     }
     HAL_Delay(10U);
 
-    const uint8_t bandwidth = static_cast<uint8_t>(config_.bandwidth) & 0x07U;
-    const uint8_t gyro_range =
-        static_cast<uint8_t>(static_cast<uint8_t>(config_.gyro_range) << 3U);
-    const uint8_t accel_range =
-        static_cast<uint8_t>(static_cast<uint8_t>(config_.accel_range) << 3U);
+    // 枚举值已校验，直接复用并移动到寄存器的量程位。
+    const uint8_t gyro_range_register = static_cast<uint8_t>(gyro_range_value << 3U);
+    const uint8_t accel_range_register = static_cast<uint8_t>(accel_range_value << 3U);
 
     // 允许 I2C bypass 后，AK8963 会直接挂在同一条 I2C 总线上。
-    if (!writeMpuRegister(kMpuConfig, bandwidth) ||
+    if (!writeMpuRegister(kMpuConfig, bandwidth_value) ||
         !writeMpuRegister(kMpuSampleRateDivider, config_.sample_rate_divider) ||
-        !writeMpuRegister(kMpuGyroConfig, gyro_range) ||
-        !writeMpuRegister(kMpuAccelConfig, accel_range) ||
-        !writeMpuRegister(kMpuAccelConfig2, bandwidth) ||
-        !writeMpuRegister(kMpuInterruptPinConfig, 0x02U) ||
-        // INT_ENABLE=0x01 打开数据就绪中断；即使暂时不用中断，打开也方便后续接任务唤醒。
-        !writeMpuRegister(kMpuInterruptEnable, 0x01U))
+        !writeMpuRegister(kMpuGyroConfig, gyro_range_register) ||
+        !writeMpuRegister(kMpuAccelConfig, accel_range_register) ||
+        !writeMpuRegister(kMpuAccelConfig2, bandwidth_value) ||
+        // 只打开 I2C bypass，使 STM32 可以直接访问 AK8963；采样由上层定时轮询。
+        !writeMpuRegister(kMpuInterruptPinConfig, 0x02U))
     {
         return false;
     }
 
-    // 如果你明确不需要 yaw 绝对航向，可以关闭磁力计，初始化会更简单。
+    // AK8963 失败只表示没有绝对航向，主加速度计和陀螺仪仍可继续六轴运行。
+    Mpu9250Status magnetometer_status = Mpu9250Status::Ok;
     if (config_.enable_magnetometer && !initMagnetometer())
     {
-        return false;
+        magnetometer_status = status_;
+        magnetometer_available_ = false;
+        has_magnetic_sample_ = false;
     }
 
     initialized_ = true;
-    status_ = Mpu9250Status::Ok;
-    return true;
-}
-
-bool Mpu9250::isConnected()
-{
-    if (i2c_ == nullptr)
-    {
-        status_ = Mpu9250Status::InvalidArgument;
-        return false;
-    }
-
-    // MPU9250 的 WHO_AM_I 正常是 0x71；读错通常说明地址、接线或芯片型号不对。
-    uint8_t identity = 0U;
-    if (!readMpuRegisters(kMpuWhoAmIRegister, &identity, 1U))
-    {
-        status_ = Mpu9250Status::MpuReadFailed;
-        return false;
-    }
-
-    who_am_i_ = identity;
-    if (identity != kMpuExpectedWhoAmI)
-    {
-        status_ = Mpu9250Status::MpuNotFound;
-        return false;
-    }
-
-    status_ = Mpu9250Status::Ok;
+    // init 返回 true 表示 MPU 主芯片可用；磁力计失败原因仍保留在 status 中。
+    status_ = magnetometer_status;
     return true;
 }
 
@@ -282,69 +269,15 @@ bool Mpu9250::readRaw(ImuRawData &data)
     return true;
 }
 
-bool Mpu9250::read(ImuData &data)
+bool Mpu9250::read(ImuSample &sample)
 {
-    ImuRawData raw = {};
-    return read(raw, data);
-}
-
-// 同时拿 raw 和 data，避免上层为了调试 raw 又多读一次导致样本不一致。
-bool Mpu9250::read(ImuRawData &raw, ImuData &data)
-{
-    if (!readRaw(raw))
+    sample = {};
+    if (!readRaw(sample.raw))
     {
         return false;
     }
 
-    convertRawData(raw, data);
-    return true;
-}
-
-bool Mpu9250::calibrateGyroscope(uint16_t sample_count, uint32_t sample_interval_ms)
-{
-    if (!initialized_)
-    {
-        status_ = Mpu9250Status::NotInitialized;
-        return false;
-    }
-    if (sample_count == 0U)
-    {
-        status_ = Mpu9250Status::InvalidArgument;
-        return false;
-    }
-
-    const Vector3f previous_bias = calibration_.gyro_bias_rads;
-    calibration_.gyro_bias_rads = {};
-
-    // 临时清掉旧零偏再采样，避免把旧补偿重复算进新的零偏。
-    Vector3f sum = {};
-    for (uint16_t index = 0U; index < sample_count; ++index)
-    {
-        ImuRawData raw = {};
-        if (!readRaw(raw))
-        {
-            calibration_.gyro_bias_rads = previous_bias;
-            return false;
-        }
-
-        // convertGyroscope 只做量程换算和坐标映射；此时旧零偏已经临时清零。
-        const Vector3f gyro = convertGyroscope(raw);
-        sum.x += gyro.x;
-        sum.y += gyro.y;
-        sum.z += gyro.z;
-
-        if (sample_interval_ms > 0U)
-        {
-            HAL_Delay(sample_interval_ms);
-        }
-    }
-
-    // 求平均得到静止时的角速度，这个平均值就是陀螺仪零偏。
-    const float reciprocal_count = 1.0F / static_cast<float>(sample_count);
-    calibration_.gyro_bias_rads.x = sum.x * reciprocal_count;
-    calibration_.gyro_bias_rads.y = sum.y * reciprocal_count;
-    calibration_.gyro_bias_rads.z = sum.z * reciprocal_count;
-    status_ = Mpu9250Status::Ok;
+    convertRawData(sample.raw, sample.physical);
     return true;
 }
 
@@ -359,44 +292,23 @@ const ImuCalibration &Mpu9250::calibration() const
     return calibration_;
 }
 
-// 无效轴映射不会写入，只把状态置为 InvalidArgument，避免坐标系被半路改坏。
-void Mpu9250::setImuAxisTransform(const AxisTransform &transform)
+// 加速度、陀螺仪和已转换到 MPU 坐标的磁力计统一使用这一个安装方向。
+bool Mpu9250::setAxisTransform(const AxisTransform &transform)
 {
-    if (validTransform(transform))
-    {
-        imu_transform_ = transform;
-    }
-    else
+    if (!validTransform(transform))
     {
         status_ = Mpu9250Status::InvalidArgument;
+        return false;
     }
-}
 
-void Mpu9250::setMagAxisTransform(const AxisTransform &transform)
-{
-    if (validTransform(transform))
-    {
-        mag_transform_ = transform;
-    }
-    else
-    {
-        status_ = Mpu9250Status::InvalidArgument;
-    }
-}
-
-bool Mpu9250::initialized() const
-{
-    return initialized_;
+    axis_transform_ = transform;
+    status_ = Mpu9250Status::Ok;
+    return true;
 }
 
 bool Mpu9250::magnetometerAvailable() const
 {
     return magnetometer_available_;
-}
-
-uint8_t Mpu9250::whoAmI() const
-{
-    return who_am_i_;
 }
 
 Mpu9250Status Mpu9250::status() const
@@ -521,7 +433,7 @@ bool Mpu9250::initMagnetometer()
         return false;
     }
     HAL_Delay(10U);
-    // 连续 100Hz 模式下，主循环 200Hz 读取时大约每两次才有一次新磁场。
+    // 磁力计与默认主采样都使用 100Hz，方便上层按 10ms 周期统一读取。
     if (!writeMagRegister(kMagControl1, kMagContinuous100Hz16Bit))
     {
         return false;
@@ -534,11 +446,14 @@ bool Mpu9250::initMagnetometer()
 
 bool Mpu9250::updateMagnetometer(ImuRawData &data)
 {
-    // 先填入上一帧磁场：即使本次没有新磁场，上层仍能看到最近可用值。
+    // 先填入最近磁场；数值即使保留，也必须通过 valid 判断是否还能使用。
     data.mag_x = last_mag_[0];
     data.mag_y = last_mag_[1];
     data.mag_z = last_mag_[2];
-    data.magnetic_valid = has_magnetic_sample_;
+    const uint32_t now_ms = HAL_GetTick();
+    data.magnetic_valid =
+        has_magnetic_sample_ &&
+        (static_cast<uint32_t>(now_ms - last_mag_update_ms_) <= kMagneticStaleTimeoutMs);
     data.magnetic_updated = false;
 
     // 磁力计 100Hz，主循环可能更快；没有新数据时复用上一帧并标记 magnetic_updated=false。
@@ -572,6 +487,7 @@ bool Mpu9250::updateMagnetometer(ImuRawData &data)
     last_mag_[1] = readLittleEndianInt16(&buffer[2]);
     last_mag_[2] = readLittleEndianInt16(&buffer[4]);
     has_magnetic_sample_ = true;
+    last_mag_update_ms_ = now_ms;
     data.mag_x = last_mag_[0];
     data.mag_y = last_mag_[1];
     data.mag_z = last_mag_[2];
@@ -580,7 +496,7 @@ bool Mpu9250::updateMagnetometer(ImuRawData &data)
     return true;
 }
 
-// 轴映射必须是三个不同输入轴的排列，符号只能是正负 1。
+// 轴映射必须是三个不同输入轴的排列、符号为正负 1，并保持右手坐标系。
 bool Mpu9250::validTransform(const AxisTransform &transform) const
 {
     const bool indices_valid =
@@ -594,7 +510,23 @@ bool Mpu9250::validTransform(const AxisTransform &transform) const
         ((transform.x_sign == 1) || (transform.x_sign == -1)) &&
         ((transform.y_sign == 1) || (transform.y_sign == -1)) &&
         ((transform.z_sign == 1) || (transform.z_sign == -1));
-    return indices_valid && signs_valid;
+    if (!indices_valid || !signs_valid)
+    {
+        return false;
+    }
+
+    // 排列逆序数决定轴交换的奇偶性，再乘三个符号得到变换矩阵行列式。
+    uint8_t inversions = 0U;
+    inversions += (transform.x_index > transform.y_index) ? 1U : 0U;
+    inversions += (transform.x_index > transform.z_index) ? 1U : 0U;
+    inversions += (transform.y_index > transform.z_index) ? 1U : 0U;
+    const int8_t permutation_sign = ((inversions & 1U) == 0U) ? 1 : -1;
+    const int determinant =
+        static_cast<int>(permutation_sign) *
+        static_cast<int>(transform.x_sign) *
+        static_cast<int>(transform.y_sign) *
+        static_cast<int>(transform.z_sign);
+    return determinant == 1;
 }
 
 // 把传感器原始坐标投到用户定义的机体坐标。
@@ -618,7 +550,7 @@ Vector3f Mpu9250::convertGyroscope(const ImuRawData &raw) const
     gyro.x = static_cast<float>(raw.gyro_x) * gyro_scale_rads_;
     gyro.y = static_cast<float>(raw.gyro_y) * gyro_scale_rads_;
     gyro.z = static_cast<float>(raw.gyro_z) * gyro_scale_rads_;
-    return applyTransform(gyro, imu_transform_);
+    return applyTransform(gyro, axis_transform_);
 }
 
 void Mpu9250::convertRawData(const ImuRawData &raw, ImuData &data) const
@@ -628,7 +560,7 @@ void Mpu9250::convertRawData(const ImuRawData &raw, ImuData &data) const
     accel.x = static_cast<float>(raw.accel_x) * accel_scale_mps2_;
     accel.y = static_cast<float>(raw.accel_y) * accel_scale_mps2_;
     accel.z = static_cast<float>(raw.accel_z) * accel_scale_mps2_;
-    accel = applyTransform(accel, imu_transform_);
+    accel = applyTransform(accel, axis_transform_);
     // 加速度先扣零偏再乘比例。水平校准只会更新 bias，严格六面校准才会更新 scale。
     data.acceleration_mps2.x =
         (accel.x - calibration_.accel_bias_mps2.x) * calibration_.accel_scale.x;
@@ -643,12 +575,13 @@ void Mpu9250::convertRawData(const ImuRawData &raw, ImuData &data) const
     data.angular_velocity_rads.z = gyro.z - calibration_.gyro_bias_rads.z;
 
     // 磁力计多一步工厂 ASA 修正，再做硬铁/软铁补偿。
-    Vector3f mag;
-    mag.x = static_cast<float>(raw.mag_x) * kMagUtPerLsb16Bit * mag_factory_adjust_[0];
-    mag.y = static_cast<float>(raw.mag_y) * kMagUtPerLsb16Bit * mag_factory_adjust_[1];
-    mag.z = static_cast<float>(raw.mag_z) * kMagUtPerLsb16Bit * mag_factory_adjust_[2];
-    // 磁力计坐标映射单独设置，因为 AK8963 在封装/模块上的方向常常和加速度计不一致。
-    mag = applyTransform(mag, mag_transform_);
+    Vector3f mag_sensor;
+    mag_sensor.x = static_cast<float>(raw.mag_x) * kMagUtPerLsb16Bit * mag_factory_adjust_[0];
+    mag_sensor.y = static_cast<float>(raw.mag_y) * kMagUtPerLsb16Bit * mag_factory_adjust_[1];
+    mag_sensor.z = static_cast<float>(raw.mag_z) * kMagUtPerLsb16Bit * mag_factory_adjust_[2];
+    // MPU9250 封装内 AK8963 的固定方向是：MPU X=MAG Y、MPU Y=MAG X、MPU Z=-MAG Z。
+    const Vector3f mag_mpu = {mag_sensor.y, mag_sensor.x, -mag_sensor.z};
+    Vector3f mag = applyTransform(mag_mpu, axis_transform_);
     mag.x -= calibration_.mag_bias_ut.x;
     mag.y -= calibration_.mag_bias_ut.y;
     mag.z -= calibration_.mag_bias_ut.z;
