@@ -120,7 +120,8 @@ Middlewares/Third_Party/FreeRTOS/Source/portable/MemMang/heap_4.c \
 Middlewares/Third_Party/FreeRTOS/Source/queue.c \
 Middlewares/Third_Party/FreeRTOS/Source/stream_buffer.c \
 Middlewares/Third_Party/FreeRTOS/Source/tasks.c \
-Middlewares/Third_Party/FreeRTOS/Source/timers.c
+Middlewares/Third_Party/FreeRTOS/Source/timers.c \
+My_Top/DebugRTT/SEGGER/SEGGER_RTT.c
 
 
 CXX_SOURCES = \
@@ -137,6 +138,7 @@ Lib/compute/wave/wave_generator.cpp \
 Lib/parameter/parameter.cpp \
 Lib/serial/serial.cpp \
 Lib/uorb/uorb.cpp \
+My_Top/DebugRTT/rtt_log.cpp \
 My_Top/Hexapod/hexapod_controller.cpp \
 My_Top/Hexapod/hexapod_kinematics.cpp \
 My_Top/Hexapod/tripod_gait.cpp \
@@ -149,6 +151,13 @@ My_Top/MPU9250/mpu9250.cpp \
 My_Top/Modules/CLI_Module.cpp \
 My_Top/Motor_Control/FocMotor_ClosedLoop.cpp \
 My_Top/Motor_Control/my_tim.cpp \
+My_Top/PersistentStorage/internal_flash.cpp \
+My_Top/PersistentStorage/parameter_manager.cpp \
+My_Top/PersistentStorage/parameter_store.cpp \
+My_Top/RemoteControl/hexapod_remote_control.cpp \
+My_Top/RemoteControl/remote_protocol.cpp \
+My_Top/RemoteControl/remote_receiver.cpp \
+My_Top/RemoteControl/remote_serial.cpp \
 My_Top/System/HAL_System.cpp \
 My_Top/System/bsp.cpp \
 My_Top/Task/Task_Launch.cpp \
@@ -264,6 +273,8 @@ C_INCLUDES =  \
 -IMiddlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2 \
 -IMiddlewares/Third_Party/FreeRTOS/Source/include \
 -IMiddlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F \
+-IMy_Top/DebugRTT \
+-IMy_Top/DebugRTT/SEGGER \
 -IMy_Top/Hexapod \
 -IMy_Top/LX224/Servo \
 -IMy_Top/LX224/Servo_Control \
@@ -271,6 +282,8 @@ C_INCLUDES =  \
 -IMy_Top/MPU9250 \
 -IMy_Top/Modules \
 -IMy_Top/Motor_Control \
+-IMy_Top/PersistentStorage \
+-IMy_Top/RemoteControl \
 -IMy_Top/System
 
 

@@ -35,20 +35,22 @@ bool positionIsFinite(const Position3f& position)
 
 } // namespace
 
+
+
 // 创建默认机构参数；实机腿方向或零位不同时从这里开始调整。
 HexapodConfig makeDefaultConfig()
 {
     HexapodConfig config;
 
-    // 机身坐标原点位于中心，尺寸单位为毫米。
-    constexpr float chassis_length = 162.2F;
-    constexpr float chassis_width = 161.5F;
-    constexpr float chassis_front_width = 93.3F;
+    // 机身尺寸 相对于第一关节长宽 单位为毫米
+    constexpr float chassis_length = 162.2F;       // 机身前后总长（Y轴）
+    constexpr float chassis_width = 161.5F;        // 机身左右最大宽度（中腰处，X轴）
+    constexpr float chassis_front_width = 93.3F;   // 前后角腿那排的横向宽度（比中腰窄）
 
-    // 六条腿默认朝向，数组顺序对应腿号0到5。
-    const float hip_yaw[kLegCount] = {
-        kPi / 4.0F, 0.0F, -kPi / 4.0F,
-        3.0F * kPi / 4.0F, kPi, -3.0F * kPi / 4.0F,
+    // 六条腿第一关节默认朝向，数组顺序对应腿号0到5。
+    const float hip_yaw[kLegCount] = { //45° 0° -45° 135° 180° -135°
+        kPi / 4.0F, 0.0F, -kPi / 4.0F, //右边三条 从上到下
+        3.0F * kPi / 4.0F, kPi, -3.0F * kPi / 4.0F, //左边三条 从上到下
     };
 
     // 六个髋关节相对机身中心的安装位置。

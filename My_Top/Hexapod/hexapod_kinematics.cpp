@@ -26,7 +26,7 @@ HexapodKinematics::HexapodKinematics(const HexapodConfig& config)
 {
 }
 
-// 根据三个关节角，计算足端相对髋关节的位置。
+// 正运动学 根据三个关节角，计算足端相对髋关节的位置。
 Position3f HexapodKinematics::forward(const JointAngles& angles) const
 {
     const float theta1 = angles.value[0];                     // 第一关节角
@@ -45,7 +45,7 @@ Position3f HexapodKinematics::forward(const JointAngles& angles) const
     return position;
 }
 
-// 根据足端位置反算三个关节角，目标超出腿的活动范围时返回 false。
+// 逆运动学 根据足端位置反算三个关节角，目标超出腿的活动范围时返回 false。
 bool HexapodKinematics::inverse(const Position3f& position, JointAngles& angles) const
 {
     // 非有限坐标和无效腿长不能参与几何计算。
@@ -114,3 +114,7 @@ bool HexapodKinematics::inverse(const Position3f& position, JointAngles& angles)
 }
 
 } // namespace hexapod
+
+
+
+

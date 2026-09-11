@@ -24,12 +24,12 @@ Servo_Manager发送
 
 重点只看这些类型：
 
-- Position3f：三维位置，单位为毫米。
-- JointAngles：一条腿的三个机构角，单位为弧度。
-- MotionCommand：vx、vy、yaw，范围为 -1.0～1.0。
-- LegConfig：一条腿的安装位置、零位、方向和舵机限位。
-- HexapodConfig：腿长、步幅、抬脚高度、周期等整机参数。
-- ControlStatus：一次控制为什么成功或失败。
+- Position3f ： 三维位置，单位为毫米。
+- JointAngles ： 一条腿的三个机构角，单位为弧度。
+- MotionCommand ：vx、vy、yaw，范围为 -1.0～1.0。
+- LegConfig ：一条腿的安装位置、零位、方向和舵机限位。
+- HexapodConfig ：腿长、步幅、抬脚高度、周期等整机参数。
+- ControlStatus ：一次控制为什么成功或失败。
 
 数组下标固定为：
 

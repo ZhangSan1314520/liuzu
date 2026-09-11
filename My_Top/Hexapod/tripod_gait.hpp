@@ -50,7 +50,7 @@ private:
     const HexapodConfig& config_;                             // 控制器持有的机械和步态配置
     Position3f neutral_feet_[kLegCount] = {};                 // 默认站立足端位置
     Position3f foot_targets_[kLegCount] = {};                 // 当前足端目标
-    Position3f body_position_mm_;                             // 当前机身平移
+    Position3f body_position_mm_;                             // 脚不动机身平移多少位置
     MotionCommand target_command_;                            // 上层最近设置的目标命令
     MotionCommand active_command_;                            // 经过斜率限制的当前命令
     float phase_ = 0.0F;                                     // 全局步态相位，范围为 0 到 1
