@@ -1,28 +1,45 @@
 {
     "configurations": [
         {
-            "showDevDebugOutput": "parsed",
-            "cwd": "${workspaceRoot}",
-            "executable": "./build/debug/liuzu.elf",
+            // 启动调试并下载固件，接收 RTT 日志
             "name": "Debug STM32",
-            "request": "launch",
             "type": "cortex-debug",
-            "servertype": "openocd",
-            "preLaunchTask": "Build STM",
+            "request": "launch",
+            "cwd": "${workspaceFolder}", // 工程目录
+            "executable": "${workspaceFolder}/build/debug/liuzu.elf", // 调试固件
+            "servertype": "openocd", // 通过 OpenOCD 连接探针
             "device": "stm32h750",
+            "preLaunchTask": "Build STM", // 调试前编译
+            "gdbPath": "/usr/bin/gdb-multiarch", // WSL 调试器
+            "serverpath": "/usr/bin/openocd", // WSL OpenOCD
             "configFiles": [
-                "openocd.cfg"
-            ]
+                "openocd.cfg" // 探针和芯片配置
+            ],
+            "rttConfig": {
+                "enabled": true, // 开启 RTT 接收
+                "address": "auto", // 从 ELF 查找 RTT 控制块
+                "polling_interval": 20, // 读取间隔，毫秒
+                "rtt_start_retry": 500, // 初始化未完成时的重试间隔，毫秒
+                "decoders": [
+                    {
+                        "label": "RTT 日志", // 终端名称
+                        "port": 0, // RTT 通道号，对应 SEGGER_RTT_Write(0, ...)
+                        "type": "console", // 按文本显示
+                        "noprompt": false // 隐藏 RTT:0> 输入提示符 false-不隐藏
+                    }
+                ]
+            }
         },
         {
-            "showDevDebugOutput": "parsed",
-            "cwd": "${workspaceRoot}",
-            "executable": "./build/debug/liuzu.elf",
+            // 附加到现有程序；此入口未开启 RTT
+            "showDevDebugOutput": "parsed", // 显示调试器通信日志
+            "cwd": "${workspaceRoot}", // 工程目录
+            "executable": "./build/debug/liuzu.elf", // 用于加载调试符号
             "name": "Attach STM32",
-            "request": "attach",
+            "request": "attach", // 附加调试
             "type": "cortex-debug",
             "servertype": "openocd",
-            "preLaunchTask": "Build STM",
+            "preLaunchTask": "Build STM", // 附加前编译
             "device": "stm32h750",
             "configFiles": [
                 "openocd.cfg"
