@@ -68,9 +68,9 @@ HexapodConfig makeDefaultConfig()
         config.legs[leg].stand_hip_yaw_rad = hip_yaw[leg];
 
         // 机构角先减机械零位，再按照安装方向转换为舵机角。
-        config.legs[leg].servo_zero_rad[0] = hip_yaw[leg];
-        config.legs[leg].servo_zero_rad[1] = kPi / 2.0F;
-        config.legs[leg].servo_zero_rad[2] = -2.0F * kPi / 9.0F;
+        config.legs[leg].servo_zero_rad[0] = hip_yaw[leg]; //第一关节
+        config.legs[leg].servo_zero_rad[1] = kPi / 2.0F; //第二关节 90°
+        config.legs[leg].servo_zero_rad[2] = -2.0F * kPi / 9.0F; //第三关节 -40°
     }
     return config;
 }
@@ -146,7 +146,7 @@ bool HexapodController::init()
     initialized_ = false;
     ready_ = false;
     faulted_ = false;
-    if (!configIsValid(config_)) return false;
+    if (!configIsValid(config_)) return false; //检查机械尺寸、步态参数和每个舵机配置是否有效
 
     Position3f neutral_feet[kLegCount] = {};
     for (uint8_t leg = 0U; leg < kLegCount; ++leg) {
@@ -154,7 +154,7 @@ bool HexapodController::init()
         stand_angles.value[0] = config_.legs[leg].stand_hip_yaw_rad;
         stand_angles.value[1] = config_.stand_joint2_rad;
         stand_angles.value[2] = config_.stand_joint3_rad;
-        neutral_feet[leg] = kinematics_.forward(stand_angles);
+        neutral_feet[leg] = kinematics_.forward(stand_angles);// 正运动学计算默认站立的末端坐标
         if (!positionIsFinite(neutral_feet[leg])) return false;
     }
 
@@ -162,39 +162,40 @@ bool HexapodController::init()
 
     JointAngles joints[kLegCount] = {};
     float servos[kLegCount][kJointCount] = {};
-    if (!solveFootTargets(gait_.footTargets(), joints)) return false;
-    if (!convertToServoTargets(joints, servos)) return false;
+    if (!solveFootTargets(gait_.footTargets(), joints)) return false; // 逆运动学求解机构角
+    if (!convertToServoTargets(joints, servos)) return false; //根据机构角计算舵机角°
 
-    commitTargets(joints, servos);
-    initialized_ = true;
+    commitTargets(joints, servos);  //把输入的机构角和舵机角转存到类的成员变量
+    initialized_ = true;  // 配置合法和默认站立目标已算好
     return true;
 }
 
-// 将新的归一化运动命令交给步态层。
+//设置机器人目标命令 运动指令
 bool HexapodController::setCommand(const MotionCommand& command)
 {
     if (!initialized_ || !ready_ || faulted_) return false;
     return gait_.setCommand(command);
 }
 
-// 只把目标命令清零，当前命令会在后续 update() 中逐渐降到零。
+// 清零机器人目标命令 运动指令
 void HexapodController::stop()
 {
     if (!initialized_ || !ready_ || faulted_) return;
     gait_.setCommand({});
 }
 
-// 设置机身平移；目标是否可达会在下一次 update() 中统一检查。
+// 设置机器人机身偏移
 bool HexapodController::setBodyPosition(const Position3f& body_position_mm)
 {
+    //gait_.moving() 判断平滑后的实际命令是否已经归零。
     if (!initialized_ || !ready_ || faulted_ || gait_.moving()) return false;
-    return gait_.setBodyPosition(body_position_mm);
+    return gait_.setBodyPosition(body_position_mm); //设置机器人机身偏移
 }
 
-// 配置验证成功后替换原配置，不再手动析构或重建成员对象。
+//设置机器人机械和步态配置 成功后必须重新调用 init()。用新配置重算站立足端、校验
 bool HexapodController::setConfig(const HexapodConfig& config)
 {
-    if (!configIsValid(config)) return false;
+    if (!configIsValid(config)) return false; //检查机械尺寸、步态参数和每个舵机配置是否有效
     config_ = config;
     initialized_ = false;
     ready_ = false;
@@ -202,40 +203,40 @@ bool HexapodController::setConfig(const HexapodConfig& config)
     return true;
 }
 
-// 六条腿先全部完成逆解，任何一条腿失败都不会进入舵机发送。
+// 计算6条腿的逆运动学求解机构角
 bool HexapodController::solveFootTargets(const Position3f feet[kLegCount],
                                          JointAngles output[kLegCount]) const
 {
     if (feet == nullptr || output == nullptr) return false;
 
     for (uint8_t leg = 0U; leg < kLegCount; ++leg) {
-        if (!kinematics_.inverse(feet[leg], output[leg])) return false;
+        if (!kinematics_.inverse(feet[leg], output[leg])) return false; // 逆运动学求解机构角
     }
     return true;
 }
 
-// 完成零位和方向转换，并严格检查每个舵机的安全角度。
-bool HexapodController::convertToServoTargets(
+//把逆运动学算出的 6 条腿「机构角」换成6 条腿「舵机角」（度），并做安全检查。
+bool HexapodController::convertToServoTargets( //根据机构角计算舵机角°
     const JointAngles joints[kLegCount],
     float output[kLegCount][kJointCount]) const
 {
     if (joints == nullptr || output == nullptr) return false;
-    constexpr float radians_to_degrees = 180.0F / kPi;
+    constexpr float radians_to_degrees = 180.0F / kPi; //弧度 → 度 的系数
 
     for (uint8_t leg = 0U; leg < kLegCount; ++leg) {
         for (uint8_t joint = 0U; joint < kJointCount; ++joint) {
             float servo_angle = joints[leg].value[joint] -
-                                config_.legs[leg].servo_zero_rad[joint];
+                                config_.legs[leg].servo_zero_rad[joint];//减零位
             if (!std::isfinite(servo_angle)) return false;
 
-            servo_angle = wrapRadians(servo_angle);
-            servo_angle *= config_.legs[leg].servo_direction[joint];
-            const float angle_deg = servo_angle * radians_to_degrees;
+            servo_angle = wrapRadians(servo_angle);//把角度换算到 -PI 到 PI 的等效范围内
+            servo_angle *= config_.legs[leg].servo_direction[joint];//乘安装方向
+            const float angle_deg = servo_angle * radians_to_degrees;//弧度 → 度
             if (!std::isfinite(angle_deg)) return false;
 
             const float minimum = config_.legs[leg].servo_min_deg[joint];
             const float maximum = config_.legs[leg].servo_max_deg[joint];
-            if (angle_deg < minimum - kAngleToleranceDeg ||
+            if (angle_deg < minimum - kAngleToleranceDeg || //超限检查
                 angle_deg > maximum + kAngleToleranceDeg) return false;
 
             // 只吸收紧贴限位的浮点误差，不改变明显超限的目标。
@@ -245,25 +246,25 @@ bool HexapodController::convertToServoTargets(
     return true;
 }
 
-// 只有整帧全部有效时才更新公开的调试数据。
+// 把输入的机构角和舵机角转存到类的成员变量
 void HexapodController::commitTargets(
     const JointAngles joints[kLegCount],
     const float servos[kLegCount][kJointCount])
 {
     for (uint8_t leg = 0U; leg < kLegCount; ++leg) {
-        joint_targets_[leg] = joints[leg];
+        joint_targets_[leg] = joints[leg]; 
         for (uint8_t joint = 0U; joint < kJointCount; ++joint) {
             servo_targets_deg_[leg][joint] = servos[leg][joint];
         }
     }
 }
 
-// 向六条总线发送当前完整目标；通信失败时仍继续尝试其余腿。
+// 向六条串口总线发送当前舵机角；通信失败时仍继续尝试其余腿。
 bool HexapodController::sendServoTargets(uint16_t move_time_ms)
 {
     bool success = true;
     for (uint8_t leg = 0U; leg < kLegCount; ++leg) {
-        if (!servo_manager_.move_leg(leg, servo_targets_deg_[leg], move_time_ms)) success = false;
+        if (!servo_manager_.move_leg(leg, servo_targets_deg_[leg], move_time_ms)) success = false;// 控制一条腿运动
     }
     return success;
 }
@@ -271,63 +272,63 @@ bool HexapodController::sendServoTargets(uint16_t move_time_ms)
 // 执行一次完整控制周期。
 ControlStatus HexapodController::update(float dt_seconds)
 {
-    if (!initialized_) return ControlStatus::NotInitialized;
-    if (faulted_) return ControlStatus::Fault;
-    if (!ready_) return ControlStatus::NotReady;
-    if (!std::isfinite(dt_seconds) || dt_seconds <= 0.0F ||
-        dt_seconds > config_.max_update_dt_seconds) return ControlStatus::InvalidArgument;
-    if (!gait_.update(dt_seconds)) {
+    if (!initialized_) return ControlStatus::NotInitialized; // 检查是否已经调用过 init() 成功
+    if (faulted_) return ControlStatus::Fault; // 检查是否在故障状态
+    if (!ready_) return ControlStatus::NotReady; // 检查是否已经成功执行过 stand() 进入默认站立姿态
+    if (!std::isfinite(dt_seconds) || dt_seconds <= 0.0F || 
+        dt_seconds > config_.max_update_dt_seconds) return ControlStatus::InvalidArgument; // 检查输入时间是否有效
+    if (!gait_.update(dt_seconds)) { // 更新步态，并计算新的足端目标
         faulted_ = true;
-        return ControlStatus::KinematicsError;
+        return ControlStatus::KinematicsError; 
     }
 
     JointAngles joints[kLegCount] = {};
     float servos[kLegCount][kJointCount] = {};
-    if (!solveFootTargets(gait_.footTargets(), joints)) {
+    if (!solveFootTargets(gait_.footTargets(), joints)) { // 逆运动学求解机构角
         faulted_ = true;
         return ControlStatus::KinematicsError;
     }
-    if (!convertToServoTargets(joints, servos)) {
+    if (!convertToServoTargets(joints, servos)) { //根据机构角计算舵机角°
         faulted_ = true;
-        return ControlStatus::JointLimitError;
-    }
+        return ControlStatus::JointLimitError; //机构角转换为舵机角超限
+    } 
 
-    commitTargets(joints, servos);
-    const float requested_time_ms = clampFloat(dt_seconds * 1000.0F, 1.0F, 30000.0F);
-    const uint16_t move_time_ms = static_cast<uint16_t>(requested_time_ms + 0.5F);
-    if (!sendServoTargets(move_time_ms)) {
+    commitTargets(joints, servos); //把输入的机构角和舵机角转存到类的成员变量
+    const float requested_time_ms = clampFloat(dt_seconds * 1000.0F, 1.0F, 30000.0F);//把输入的时间转换为毫秒，并限制在 1 到 30000 范围内
+    const uint16_t move_time_ms = static_cast<uint16_t>(requested_time_ms + 0.5F);//四舍五入取整
+    if (!sendServoTargets(move_time_ms)) { // 向六条串口总线发送当前舵机角；通信失败时仍继续尝试其余腿。
         faulted_ = true;
-        return ControlStatus::ServoError;
+        return ControlStatus::ServoError; //舵机发送失败
     }
     return ControlStatus::Ok;
 }
 
-// 清除命令和机身偏移，并以调用者指定的时间进入默认站立姿态。
+// 清除命令和机身偏移，并以指定的时间进入默认站立姿态。
 ControlStatus HexapodController::stand(uint16_t move_time_ms)
 {
-    if (!initialized_) return ControlStatus::NotInitialized;
-    gait_.reset();
+    if (!initialized_) return ControlStatus::NotInitialized; // 检查是否已经调用过 init() 成功
+    gait_.reset(); //复位所有命令和机身偏移，并生成加入机身偏移后的默认站立足端。
 
     JointAngles joints[kLegCount] = {};
     float servos[kLegCount][kJointCount] = {};
-    if (!solveFootTargets(gait_.footTargets(), joints)) {
+    if (!solveFootTargets(gait_.footTargets(), joints)) { // 逆运动学求解机构角
         ready_ = false;
         faulted_ = true;
         return ControlStatus::KinematicsError;
     }
-    if (!convertToServoTargets(joints, servos)) {
+    if (!convertToServoTargets(joints, servos)) { //根据机构角计算舵机角°
         ready_ = false;
         faulted_ = true;
-        return ControlStatus::JointLimitError;
+        return ControlStatus::JointLimitError; //机构角转换为舵机角超限
     }
 
-    commitTargets(joints, servos);
-    if (!sendServoTargets(move_time_ms)) {
+    commitTargets(joints, servos); //把输入的机构角和舵机角转存到类的成员变量
+    if (!sendServoTargets(move_time_ms)) { // 向六条串口总线发送当前舵机角；通信失败时仍继续尝试其余腿。
         ready_ = false;
         faulted_ = true;
         return ControlStatus::ServoError;
     }
-    ready_ = true;
+    ready_ = true; //成功进入默认站立姿态 
     faulted_ = false;
     return ControlStatus::Ok;
 }
@@ -350,7 +351,7 @@ const float (*HexapodController::servoTargetsDeg() const)[kJointCount]
     return servo_targets_deg_;
 }
 
-// 返回步态层最近一次生成的足端目标。
+// 返回步态层最近一次生成的足端目标
 const Position3f* HexapodController::footTargets() const
 {
     return gait_.footTargets();
@@ -363,6 +364,7 @@ float HexapodController::gaitPeriodMs() const
 }
 
 // 返回平滑命令是否仍在运动。
+//true表示平滑命令仍在运动，false表示平滑命令已经完成。
 bool HexapodController::moving() const
 {
     return gait_.moving();

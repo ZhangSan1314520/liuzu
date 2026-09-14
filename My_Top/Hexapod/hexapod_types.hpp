@@ -66,10 +66,10 @@ struct HexapodConfig {
 enum class ControlStatus : uint8_t {
     Ok = 0U,                                                  // 成功
     NotInitialized,                                          // 控制器未初始化
-    NotReady,                                                // 已初始化但尚未成功执行 stand()
+    NotReady,                                                // 已初始化但尚未成功执行 stand()  进入默认站立姿态
     InvalidArgument,                                         // 输入参数错误
     KinematicsError,                                         // 足端位置无法转换为关节角
-    JointLimitError,                                         // 目标超过舵机安全角度
+    JointLimitError,                                         // 机构角转换为舵机角超限
     ServoError,                                               // 舵机发送失败
     Fault,                                                    // 上次更新失败，需要 stand() 恢复
 };

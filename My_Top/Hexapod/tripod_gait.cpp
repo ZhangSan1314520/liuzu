@@ -147,7 +147,7 @@ bool TripodGait::setCommand(const MotionCommand& command)
     return true;
 }
 
-// 保存机身平移，下一次 update() 会据此反向移动六个足端。
+//设置机器人机身偏移
 bool TripodGait::setBodyPosition(const Position3f& body_position_mm)
 {
     if (!positionIsFinite(body_position_mm)) return false;
@@ -185,7 +185,7 @@ void TripodGait::setStandingTargets()
     }
 }
 
-// 根据当前平滑命令active_command_和全局相位 phase_ ，生成六条腿的足端目标（脚尖相对本腿髋的 xyz）。
+// 把当前平滑命令active_command_和全局相位 phase_ ，生成六条腿的足端目标（脚尖相对本腿髋的 xyz）。
 // 思路：先算每条腿的「前落点/后落点」，再按支撑/摆动相位在两点间插值。
 bool TripodGait::calculateFootTargets()
 {
@@ -330,7 +330,7 @@ float TripodGait::gaitPeriodMs() const
 }
 
 // 平滑命令尚未归零时，控制任务仍需继续调用 update()。
-bool TripodGait::moving() const
+bool TripodGait::moving() const //判断平滑后的实际命令是否已经归零。
 {
     const bool target_is_zero =
         std::fabs(target_command_.vx) < kCommandEpsilon &&

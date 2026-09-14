@@ -37,7 +37,7 @@ void Task_Test(void *argument)
         
         //腿8 15 16 17 不正常????
         for (uint8_t leg = 0; leg < 6; ++leg)
-        {
+        {   
             for (uint8_t joint = 0; joint < 3; ++joint)
             {
                 const unsigned idx = leg * 3 + joint;

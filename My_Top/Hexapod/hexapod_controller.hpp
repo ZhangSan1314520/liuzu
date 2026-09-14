@@ -82,8 +82,8 @@ private:
     TripodGait gait_;                                         // 六腿三脚步态轨迹
     JointAngles joint_targets_[kLegCount] = {};               // 最近一次有效机构角
     float servo_targets_deg_[kLegCount][kJointCount] = {};    // 最近一次有效舵机角
-    bool initialized_ = false;                                // 是否完成配置和站立目标检查
-    bool ready_ = false;                                      // 是否成功发送过默认站立姿态
+    bool initialized_ = false;                                // 配置合法和默认站立目标已算好
+    bool ready_ = false;                                      // 成功进入默认站立姿态 
     bool faulted_ = false;                                    // 更新失败后保持当前姿态
 };
 
